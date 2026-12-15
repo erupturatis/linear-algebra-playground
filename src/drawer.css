@@ -1,0 +1,640 @@
+#matrix-playground:has(.controls-drawer) {
+  display: flex;
+  flex-direction: column;
+  --compact-cell: clamp(54px, 4vw, 64px);
+  height: 100dvh;
+  min-height: 0;
+
+  .split {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  .split[data-stacked='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    .divider {
+      inset: auto 0 -12px;
+      width: 100%;
+      height: 24px;
+      cursor: row-resize;
+    }
+    .divider:before {
+      width: 100%;
+      height: 1px;
+    }
+    .divider:after {
+      width: 40px;
+      height: 3px;
+    }
+  }
+  .split[data-stacked='false'] .divider {
+    inset: 0 -12px 0 auto;
+    width: 24px;
+    height: 100%;
+    cursor: col-resize;
+    &:before {
+      width: 1px;
+      height: 100%;
+    }
+    &:after {
+      width: 3px;
+      height: 40px;
+    }
+  }
+  @media (pointer: coarse) {
+    .plot .grab-tip {
+      r: 22px;
+    }
+    .plot .handle path:last-child {
+      stroke-width: 25px;
+    }
+  }
+  .plot .vector-text {
+    font-size: var(--label-size);
+  }
+  .plot .zero-value {
+    font-family: KaTeX_Main, serif;
+    font-style: normal;
+  }
+  .plot .endpoint {
+    transition:
+      r 110ms ease,
+      opacity 110ms ease;
+  }
+  .plot .handle {
+    animation: handle-in 120ms ease-out;
+  }
+  .dot-readout {
+    position: absolute;
+    inset: clamp(10px, 2vmin, 26px) auto auto clamp(12px, 2vw, 28px);
+    pointer-events: none;
+    display: grid;
+    gap: 2px;
+    color: #84edb9;
+    background: #080b12ba;
+    border-radius: 6px;
+    padding: 3px 8px;
+    text-shadow: 0 1px 3px #05070d;
+  }
+  .controls-drawer {
+    flex: none;
+    position: relative;
+    z-index: 12;
+    background: var(--night);
+    --slide: 240ms cubic-bezier(0.22, 0.72, 0.24, 1);
+    transition: padding-top var(--slide);
+  }
+  [data-open='true'] {
+    border-bottom: 1px solid var(--line);
+  }
+  [data-open='false'] .drawer-bar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 13;
+    padding: 0 4px;
+    background: var(--night);
+    border-radius: 0 0 0 10px;
+  }
+  .drawer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    height: 40px;
+    font-size: 13px;
+  }
+  .drawer-bar a,
+  .drawer-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .drawer-bar a {
+    padding: 8px;
+  }
+  .drawer-bar a span {
+    color: var(--ink);
+  }
+  .drawer-bar a span::before {
+    content: '/';
+    color: var(--faint);
+    margin: 0 14px 0 8px;
+  }
+  .drawer-actions {
+    margin-left: auto;
+    gap: 0;
+  }
+  .drawer-actions button {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 7px;
+    gap: 5px;
+  }
+  .drawer-actions button:hover {
+    background: #ffffff0e;
+  }
+  .drawer-actions button[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+  #drawer-content {
+    height: var(--dock-height, auto);
+    overflow: clip;
+    transition: height var(--slide);
+  }
+  [data-open='false'] #drawer-content {
+    height: 0;
+  }
+  .dock {
+    position: static;
+    transform: none;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    pointer-events: auto;
+  }
+  .toolbar,
+  .editor,
+  .toolbar .popup {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    background: var(--night);
+    animation: none;
+  }
+  .toolbar {
+    width: 100%;
+    padding: 6px 0;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0;
+  }
+  .toolbar > button[aria-expanded='true'] .chevron {
+    transform: rotate(180deg);
+  }
+  .toolbar > button {
+    gap: 6px;
+  }
+  .toolbar .editor-toggle {
+    min-width: 0;
+    background: transparent;
+  }
+  .toolbar > button {
+    padding-inline: clamp(6px, 1.1vw, 15px);
+  }
+  .toolbar button:hover:not(:disabled) {
+    background: #ffffff0a;
+  }
+  .toolbar :is([aria-expanded='true'], [aria-pressed='true'], [aria-current='true']) {
+    background: #9db4ff18;
+    color: #dce5ff;
+  }
+  .editor,
+  .toolbar .popup {
+    margin: 0;
+    max-height: 38dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid #ffffff12;
+    width: 100%;
+  }
+  .editor {
+    grid-template-columns: auto auto;
+    justify-content: safe center;
+  }
+  .editor .equation {
+    justify-content: safe center;
+    min-width: max-content;
+  }
+  .editor .matrix {
+    flex: none;
+  }
+  .editor .matrix .number,
+  .editor .matrix .result {
+    transition:
+      background 110ms ease,
+      color 110ms ease;
+  }
+  .editor .matrix .number:focus {
+    font-size: 17px !important;
+  }
+  .editor :is(.row-tag, .col-tag):not(.marked),
+  .shape .rank {
+    color: #b0bbd4;
+  }
+  button:focus-visible {
+    outline: 1px solid var(--acc);
+    outline-offset: -2px;
+  }
+
+  .toolbar .popup {
+    position: static;
+    margin: 6px 0 -6px;
+    padding: 10px 12px;
+    display: flex;
+    flex-flow: row wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+  }
+  .popup button {
+    width: auto;
+    height: 34px;
+    justify-content: center;
+    padding-inline: 14px;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .popup button:disabled {
+    cursor: default;
+  }
+  .settings button svg {
+    color: var(--acc);
+  }
+  .plot-options,
+  .plot-switch,
+  .math-views {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  .plot-options {
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+  .plot-switch {
+    padding: 3px;
+    background: #ffffff08;
+    border: 1px solid #ffffff12;
+    border-radius: 10px;
+  }
+  .plot-switch button {
+    height: 28px;
+    border-radius: 6px;
+    min-width: 76px;
+  }
+  .math-views {
+    flex-wrap: wrap;
+  }
+  .toolbar .examples {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 265px));
+    align-items: stretch;
+    gap: 2px 10px;
+  }
+  .examples button {
+    align-content: center;
+    min-height: 34px;
+    height: auto;
+    padding: 6px 11px;
+    gap: 4px 8px;
+    white-space: normal;
+    font-weight: 500;
+  }
+  .examples button span + span {
+    font-size: 11px;
+    white-space: nowrap;
+    color: #a4afc8;
+  }
+  .pane:has(~ .pane .fit-tip) .fit-tip {
+    display: none;
+  }
+  .scene .fit-tip {
+    position: absolute;
+    bottom: 14px;
+    right: 16px;
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--acc);
+    border: 1px solid var(--line2);
+    border-radius: 8px;
+    background: var(--night);
+  }
+  @media (max-width: 1030px) {
+    .toolbar .examples {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  [data-open='false'] ~ .split .legend {
+    font-size: clamp(13px, 1.65vmin, 22px);
+    gap: 0.22em;
+  }
+  .legend {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+    left: clamp(12px, 2vw, 24px);
+    bottom: 12px;
+  }
+  .legend > span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 24px;
+    color: #c4cce1;
+    text-shadow: 0 1px 5px var(--night);
+  }
+  .legend > span::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--check, var(--acc));
+  }
+  @media (max-width: 939px) {
+    [data-open='true'] {
+      padding-top: 40px;
+    }
+    [data-open='true'] .drawer-bar {
+      position: absolute;
+      inset: 0 0 auto;
+      z-index: 13;
+    }
+  }
+  @media (max-width: 800px) {
+    --compact-cell: clamp(36px, 20vw - 33px, 54px);
+    --row: 38px;
+    .toolbar .chevron {
+      display: block;
+      width: 12px;
+    }
+    .stepper {
+      grid-template-columns: auto 34px 16px 34px;
+    }
+    .stepper button {
+      height: 34px;
+    }
+    .editor,
+    .editor:has(.factor) {
+      width: 100%;
+      max-height: min(42dvh, 260px);
+    }
+    .editor {
+      grid-template-columns: minmax(max-content, 1fr);
+      row-gap: 6px;
+      padding: 6px 12px 12px;
+    }
+    .equation {
+      padding-inline: 38px 10px;
+    }
+    .toolbar .popup {
+      max-height: min(38dvh, max(130px, 100dvh - 425px));
+    }
+    .toolbar .examples {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .toolbar > button,
+    .popup button {
+      min-height: 38px;
+    }
+    .toolbar .more {
+      min-width: 40px;
+    }
+    .legend {
+      bottom: 4px;
+    }
+    .guide {
+      bottom: 54px;
+    }
+    .scene {
+      bottom: 25px;
+    }
+    .legend > span {
+      min-height: 20px;
+    }
+    .legend {
+      pointer-events: none;
+    }
+    .legend > span {
+      pointer-events: auto;
+    }
+  }
+  @media (max-width: 540px) {
+    .editor .products {
+      display: none;
+    }
+    .editor,
+    .editor:has(.factor) {
+      padding-inline: 4px;
+    }
+    .editor .equation {
+      padding-inline: 33px 8px;
+      gap: 17px;
+      font-size: 17px;
+    }
+    .row-tag {
+      left: -38px;
+      width: 29px;
+    }
+    .toolbar .popup {
+      padding: 8px;
+      gap: 4px;
+    }
+    .toolbar .examples {
+      gap: 2px;
+    }
+    .examples button {
+      grid-template-columns: 1fr;
+      text-align: left;
+    }
+    .examples button span + span {
+      display: none;
+    }
+    .popup button {
+      padding-inline: 9px;
+    }
+    .math-views {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+    }
+    .plot-options {
+      gap: 4px;
+    }
+    .plot-switch button {
+      min-width: 72px;
+    }
+    .settings button {
+      gap: 6px;
+    }
+  }
+  @media (max-width: 639px) {
+    .matrix:before,
+    .matrix:after {
+      width: 6px;
+    }
+    .matrix:before {
+      left: -6px;
+    }
+    .matrix:after {
+      right: -6px;
+    }
+  }
+  @media (max-width: 380px) {
+    .editor .equation {
+      gap: 15px;
+      font-size: 16px;
+    }
+
+    .shape {
+      gap: 4px;
+    }
+    .stepper {
+      grid-template-columns: auto 30px 16px 30px;
+    }
+    .toolbar > button {
+      gap: 2px;
+    }
+    .toolbar .chevron {
+      width: 11px;
+    }
+    .math-views button {
+      font-size: 11.5px;
+    }
+    .toolbar > button {
+      padding-inline: 4px;
+    }
+    .plot-options button {
+      padding-inline: 6px;
+    }
+  }
+
+  @media (max-width: 365px) {
+    .editor .equation:has(.A[data-columns='3']):has(.factor) {
+      zoom: 0.88;
+    }
+  }
+  @media (min-width: 500px) and (max-height: 490px) {
+    .drawer-bar a span {
+      display: none;
+    }
+    --row: 32px;
+    .equation {
+      padding-top: 22px;
+    }
+    .editor,
+    .editor:has(.factor) {
+      grid-template-columns: auto auto;
+      gap: 12px;
+      padding: 11px 12px 9px;
+      max-height: 44dvh;
+    }
+    .shape {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 2px;
+    }
+    .stepper {
+      grid-template-columns: 56px 30px 18px 30px;
+    }
+    .stepper button {
+      height: 30px;
+    }
+    .products {
+      display: none;
+    }
+    .legend {
+      bottom: 4px;
+    }
+    .legend > span {
+      min-height: 19px;
+      font-size: 12px;
+    }
+    .scene {
+      bottom: 0;
+    }
+    .toolbar .popup {
+      max-height: 40dvh;
+    }
+    .toolbar .examples {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .examples button span + span {
+      display: none;
+    }
+    .examples button {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (min-width: 500px) and (max-width: 639px) and (max-height: 490px) {
+    --compact-cell: 42px;
+    .drawer-bar {
+      padding: 0 4px;
+    }
+    .editor,
+    .editor:has(.factor) {
+      padding: 9px 5px 8px;
+      gap: 4px;
+    }
+    .editor .equation {
+      gap: 16px;
+      padding-inline: 33px 8px;
+      font-size: 16px;
+    }
+    .row-tag {
+      left: -39px;
+    }
+    .stepper {
+      grid-template-columns: 48px 27px 15px 27px;
+    }
+    .shape {
+      font-size: 11.5px;
+    }
+    .legend {
+      left: 6px;
+      bottom: 2px;
+    }
+  }
+  @media (min-width: 500px) and (max-width: 760px) and (max-height: 490px) {
+    .drawer-actions button {
+      padding-inline: 5px;
+    }
+  }
+  @media (min-width: 940px), (min-width: 500px) and (max-height: 490px) {
+    [data-open='true'] {
+      padding-top: 0;
+    }
+    [data-open='true'] .drawer-bar {
+      position: absolute;
+      inset: 0 0 auto;
+      height: 44px;
+      z-index: 13;
+      pointer-events: none;
+    }
+    .drawer-bar :is(a, button) {
+      pointer-events: auto;
+    }
+  }
+  @media (max-width: 540px) {
+    .drawer-bar {
+      padding: 0 4px;
+    }
+    .drawer-bar a span {
+      display: none;
+    }
+  }
+}
+
+/* Keep the canvas clear until the pointer reaches the top or a control receives focus. */
+@media (hover: hover) {
+  #matrix-playground [data-fullscreen='true'][data-open='false'] .drawer-bar {
+    opacity: 0;
+    transition: opacity 150ms;
+    &:hover,
+    &:has(:focus-visible) {
+      opacity: 1;
+    }
+  }
+}
+
+@keyframes handle-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

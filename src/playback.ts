@@ -1,0 +1,21 @@
+import type { Matrix, Vec } from './math'
+import type { Camera, Focus } from './shared'
+
+export type Panel = 'editor' | 'settings' | 'examples' | 'view'
+export type Plot = 'Both' | 'Rows' | 'Columns'
+
+// A complete frame can be requested directly without replaying prior gestures.
+export type PlaygroundFrame = {
+  example: string
+  a?: Matrix
+  x?: Vec
+  mode?: 'matrix' | 'dots' | 'basis' | 'projection'
+  plot?: Plot
+  ratio?: number
+  swapped?: boolean
+  controlsOpen?: boolean
+  panel?: Panel | null
+  cameras?: [Partial<Camera>, Partial<Camera>]
+  range?: number
+  focus?: Focus
+}

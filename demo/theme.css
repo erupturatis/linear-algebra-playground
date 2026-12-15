@@ -1,0 +1,32 @@
+:root {
+  --night: #05070d;
+  --deep: #0a0e19;
+  --line: #232c48;
+  --line2: #34406a;
+  --ink: #f4f6ff;
+  --soft: #c3cadf;
+  --mute: #aeb7cf;
+  --faint: #4a5578;
+  --acc: #9db4ff;
+  --sans: 'Inter Variable', system-ui, sans-serif;
+  --mono: ui-monospace, monospace;
+  color-scheme: dark;
+  background: var(--night);
+  -webkit-font-smoothing: antialiased;
+}
+body {
+  margin: 0;
+}
+*,
+*::before {
+  box-sizing: border-box;
+  min-width: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
