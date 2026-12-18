@@ -1,3 +1,4 @@
+import { homeView } from './projection'
 import { memo, useState, useRef } from 'react'
 import katex from 'katex'
 import { range } from './math'
@@ -15,8 +16,15 @@ export type Camera = {
   zoom: number
   // Scale the entire 3D diagram, including the axes and finite plane.
   sceneScale?: number
+  framing?: number
+  perspective?: number
+  planeOnly?: boolean
+  // Reveal the right angle between Ax and the left null space.
+  rightAngle?: number
+  // Optional offsets from arrow tips, in em, for a scripted camera shot.
+  labelOffsets?: Record<number, [number, number]>
 }
-export const cameraDefault: Camera = { angle: 1.1, tilt: 0.44, zoom: 1 }
+export const cameraDefault: Camera = homeView
 export const MathText = memo(function MathText({ tex }: { tex: string }) {
   return (
     <span

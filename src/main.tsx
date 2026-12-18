@@ -1,12 +1,36 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Panel, Plot, PlaygroundFrame } from './playback'
-import { ChevronDown, ArrowLeftRight, Minus, Plus, Ellipsis, RotateCcw, Play } from 'lucide-react'
+import {
+  ChevronDown,
+  ArrowLeftRight,
+  Minus,
+  Plus,
+  Ellipsis,
+  RotateCcw,
+  Play,
+  LayoutGrid,
+  Layers,
+} from 'lucide-react'
 import 'katex/dist/katex.min.css'
+import { readShare, shareHash } from './share'
 import { EditHistory } from './editHistory'
+import { RowSpanLesson } from './RowSpanLesson'
+import {
+  actionAt,
+  actionIntroDuration,
+  duration,
+  rows,
+  rowRange,
+  rowSpanAt,
+  input as lessonInput,
+  outputRange,
+} from './rowSpan'
 import { Scene } from './Scene'
+import { spanPatch } from './projection'
 import { MatrixBox, MathText, cameraDefault, coord, type Focus } from './shared'
 import {
+  norm,
   plotRange,
   product,
   resizeEntries,
@@ -19,7 +43,7 @@ import {
 } from './math'
 import { examples, type Example } from './presets'
 import './styles.css'
-import { PlaygroundDock } from './ControlsDrawer'
+import { PlaygroundDock, type Credit } from './ControlsDrawer'
 
 const initial = [
     [1, 1, 0],
@@ -32,7 +56,10 @@ const shapeNames = [
 ]
 const viewNames = ['Matrix only', 'Dot products', 'Basis mapping'] as const
 const defaultLayers = { dots: true, basis: false, projection: false }
-export default function MatrixPlayground({ backHref }: { backHref?: string }) {
+export default function MatrixPlayground({ backHref, credit }: { backHref?: string; credit?: Credit }) {
+  const [lesson, setLesson] = useState(() =>
+    location.hash === '#matrix-action' ? 'action' : location.hash === '#row-span' ? 'rows' : null,
+  )
   const [controlsOpen, setControlsOpen] = useState(true)
   const [a, setA] = useState<Matrix>(initial),
     [x, setX] = useState<Vec>(input)
@@ -42,8 +69,24 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   const [motionEnabled] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
   const panels = plot === 'Rows' ? [0] : plot === 'Columns' ? [1] : swapped ? [1, 0] : [0, 1]
   const [ratio, setRatio] = useState(50)
+  const [rotate, setRotate] = useState(motionEnabled)
+  const [showHint, setShowHint] = useState(
+    () => !location.hash && matchMedia('(pointer:coarse) and (orientation:portrait)').matches,
+  )
+  useEffect(() => {
+    if (!showHint) return
+    const timeout = window.setTimeout(() => setShowHint(false), 5200)
+    return () => window.clearTimeout(timeout)
+  }, [showHint])
+  const interacted = useRef(false)
+  function interact() {
+    if (interacted.current) return
+    interacted.current = true
+    document.dispatchEvent(new Event('playground:interact'))
+  }
   const layoutQuery = '(max-aspect-ratio: 1/1), (max-width: 499px)'
   const [stacked, setStacked] = useState(() => matchMedia(layoutQuery).matches)
+  const dimensions = [a[0].length, a.length]
   const split = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const query = matchMedia(layoutQuery)
@@ -67,6 +110,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   const togglePanel = (next: Panel) => setPanel((current) => (current === next ? null : next))
   const toolbar = useRef<HTMLDivElement>(null)
   const [multiply, setMultiply] = useState(false)
+  const [followVectors, setFollowVectors] = useState(false)
   const [layers, setLayers] = useState(defaultLayers)
   const dots = multiply && layers.dots,
     mapping = multiply && layers.basis
@@ -76,7 +120,11 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   const [cams, setCams] = useState([home, home])
   const [fixedRange, setFixedRange] = useState(() => plotRange(initial, input, false))
   function fitPlots() {
-    setFixedRange(plotRange(a, x, multiply, mapping))
+    const corners =
+      followVectors && rank === 2
+        ? panels.flatMap((i) => spanPatch(i ? cols : a, rank)?.corners ?? [])
+        : []
+    setFixedRange(Math.max(plotRange(a, x, multiply, mapping), ...corners.map(norm)))
     setCams((cameras) => cameras.map((camera) => ({ ...camera, zoom: 1 })))
   }
   const [hot, setHot] = useState<Focus | null>(null),
@@ -97,6 +145,10 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   const [replay, setReplay] = useState(0)
   const [m, n] = [a.length, a[0].length]
   const { sides, rank } = spaces(a)
+  const planeSide = rank === 1 || rank === 2 ? panels.find((side) => (side ? m : n) === 3) : undefined
+  function leavePlaneView() {
+    setCams((cameras) => cameras.map((cam) => (cam.planeOnly ? { ...cam, planeOnly: false } : cam)))
+  }
   const previous = useRef(rank)
   const [notice, setNotice] = useState('')
   useEffect(() => {
@@ -121,7 +173,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   }
   useEffect(() => {
     function escape(e: KeyboardEvent) {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || document.querySelector('.share-manual:popover-open')) return
       if (panel && controlsOpen) {
         setPanel(null)
         toolbar.current
@@ -140,7 +192,9 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     setPlot('Both')
     setSwapped(false)
     setRatio(50)
+    setRotate(motionEnabled)
     setMultiply(false)
+    setFollowVectors(false)
     setLayers(defaultLayers)
     setExample(null)
     previous.current = 2
@@ -189,6 +243,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
       example,
       multiply,
       layers,
+      followVectors,
       fixedRange,
       plot,
       swapped,
@@ -209,6 +264,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     setExample(state.example)
     setMultiply(state.multiply)
     setLayers(state.layers)
+    setFollowVectors(state.followVectors)
     setFixedRange(state.fixedRange)
     setPlot(state.plot)
     setSwapped(state.swapped)
@@ -221,6 +277,31 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     applySnapshot(state)
     setVersion((v) => v + 1)
   })
+  // Snapshot links open at the exact shared angle. Manual orbit stays
+  // available and the viewer can resume rotation from the View menu.
+  const openLink = useEffectEvent(() => {
+    if (location.hash === '#row-span' || location.hash === '#matrix-action') {
+      setLesson(location.hash === '#row-span' ? 'rows' : 'action')
+      return
+    }
+    setLesson(null)
+    if (!location.hash.startsWith('#v1=')) return
+    const saved = readShare(location.hash)
+    if (!saved) {
+      setNotice('This view link is invalid.')
+      return
+    }
+    applySnapshot({ ...saved, followVectors: !!saved.followVectors, trimmed: undefined })
+    setPanel(null)
+    setRotate(false)
+    setVersion((v) => v + 1)
+  })
+  useEffect(() => {
+    openLink()
+    const onHashChange = () => openLink()
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
   // Only a local development page explicitly opened by the recorder has this hook.
   // Restoring a frame uses the same state as undo, without recording an edit.
   useEffect(() => {
@@ -240,6 +321,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
       const multiply = mode !== 'matrix'
       flushSync(() => {
         applySnapshot({
+          followVectors: false,
           a: matrix,
           x: vector,
           trimmed: undefined,
@@ -264,6 +346,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (
+        lesson ||
         event.isComposing ||
         event.altKey ||
         !(event.metaKey || event.ctrlKey) ||
@@ -275,8 +358,9 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [])
+  }, [lesson])
   function loadExample(next: Example) {
+    interact()
     setNotice('')
     history.record(snapshot())
     trimmed.current = undefined
@@ -303,10 +387,13 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     setExample(next)
     resetFocus()
     setCams([home, home])
+    if (stacked) setPanel(null)
     setVersion((v) => v + 1)
   }
   function chooseView(name: (typeof viewNames)[number]) {
+    interact()
     resetFocus()
+    leavePlaneView()
     if (name !== mode) {
       setFixedRange(plotRange(a, x, name !== 'Matrix only', name === 'Basis mapping'))
     }
@@ -324,6 +411,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
     setExample(null)
   }
   function resize(rows: number, columns: number) {
+    interact()
     history.record(snapshot())
     leaveExample()
     setNotice('')
@@ -338,6 +426,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
   function edit(side: number, index: number, v: Vec) {
     const current = index === -1 ? x : (side ? cols : a)[index]
     if (v.every((value, j) => value === current[j])) return
+    interact()
     history.record(snapshot(), true)
     if (index === -1) setX(v)
     else {
@@ -345,12 +434,56 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
       setA((old) => replaceVector(old, side, index, v))
     }
   }
+  if (lesson) {
+    const full = lesson === 'action'
+    function close() {
+      setLesson(null)
+      if (location.hash === '#row-span' || location.hash === '#matrix-action')
+        window.history.replaceState(window.history.state, '', location.pathname + location.search)
+    }
+    return (
+      <RowSpanLesson
+        key={lesson}
+        full={full}
+        autoplay={motionEnabled || !['#row-span', '#matrix-action'].includes(location.hash)}
+        close={close}
+        explore={(time) => {
+          const state = full ? actionAt(Math.max(actionIntroDuration, time)) : null
+          history.record(snapshot())
+          applySnapshot({
+            ...snapshot(),
+            followVectors: !full,
+            a: state?.vectors ?? rows,
+            x: state ? lessonInput : [1, 1, 1],
+            example: null,
+            trimmed: undefined,
+            multiply: !!state,
+            layers:
+              state && time >= 19.3 ? { dots: false, basis: true, projection: false } : defaultLayers,
+            fixedRange: state ? outputRange : rowRange,
+            plot: state ? 'Both' : 'Rows',
+            swapped: false,
+            ratio: 50,
+            cams: state
+              ? [{ ...state.camera, zoom: outputRange / rowRange }, state.columnCamera]
+              : [rowSpanAt(duration).camera, home],
+          })
+          setControlsOpen(true)
+          setPanel('editor')
+          setRotate(false)
+          close()
+        }}
+      />
+    )
+  }
   const focused = focus.row !== undefined || focus.rows?.length || focus.col !== undefined || focus.x
   const link = { focus, setHover: hover, pin, fixed }
   return (
     <main
       id="matrix-playground"
-      onPointerDownCapture={() => {
+      onPointerDownCapture={(event) => {
+        if (panel && !editorOpen && !toolbar.current?.contains(event.target as Node)) setPanel(null)
+        setShowHint(false)
         history.begin()
         if (preview) finishTransition()
       }}
@@ -361,7 +494,13 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
       }}
       className={[dots ? 'dots' : '', focused ? 'focused' : ''].join(' ')}
     >
-      <PlaygroundDock backHref={backHref} open={controlsOpen} setOpen={setControlsOpen}>
+      <PlaygroundDock
+        getHash={() => shareHash(snapshot())}
+        credit={credit}
+        backHref={backHref}
+        open={controlsOpen}
+        setOpen={setControlsOpen}
+      >
         <div ref={toolbar} className="toolbar" role="group" aria-label="Playground controls">
           <button
             className="editor-toggle"
@@ -369,6 +508,13 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
             aria-controls="editor"
             onClick={() => togglePanel('editor')}
           >
+            <svg className="tool-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5 2H2v16h3M15 2h3v16h-3" stroke="currentColor" strokeLinecap="round" />
+              <path
+                d="M6 6h2.5v2.5H6zm5.5 0H14v2.5h-2.5zM6 11.5h2.5V14H6zm5.5 0H14V14h-2.5z"
+                fill="currentColor"
+              />
+            </svg>
             <span>Matrix</span>
             <ChevronDown className="chevron" />
           </button>
@@ -377,6 +523,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
             aria-expanded={panel === 'examples'}
             onClick={() => togglePanel('examples')}
           >
+            <LayoutGrid className="tool-icon" aria-hidden="true" />
             Examples
             <ChevronDown className="chevron" />
           </button>
@@ -385,6 +532,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
             aria-expanded={panel === 'view'}
             onClick={() => togglePanel('view')}
           >
+            <Layers className="tool-icon" aria-hidden="true" />
             View
             <ChevronDown className="chevron" />
           </button>
@@ -399,6 +547,32 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
           </button>
           {panel === 'examples' && (
             <div className="popup examples" role="group" aria-label="Example matrices">
+              <button
+                className="lesson-button"
+                onClick={() => {
+                  interact()
+                  finishTransition()
+                  resetFocus()
+                  setPanel(null)
+                  setLesson('rows')
+                }}
+              >
+                <Play />
+                Build the row space
+              </button>
+              <button
+                className="lesson-button"
+                onClick={() => {
+                  interact()
+                  finishTransition()
+                  resetFocus()
+                  setPanel(null)
+                  setLesson('action')
+                }}
+              >
+                <Play />
+                Rows to columns
+              </button>
               {examples.map((item) => (
                 <button
                   key={item.name}
@@ -421,7 +595,11 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
                     <button
                       key={name}
                       aria-current={plot === name || undefined}
-                      onClick={() => setPlot(name)}
+                      onClick={() => {
+                        interact()
+                        leavePlaneView()
+                        setPlot(name)
+                      }}
                     >
                       {name}
                     </button>
@@ -431,12 +609,51 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
                   {viewNames.map((name) => (
                     <button
                       key={name}
-                      aria-current={mode === name || undefined}
+                      aria-current={(mode === name && !cams.some((cam) => cam.planeOnly)) || undefined}
                       onClick={() => chooseView(name)}
                     >
                       {name === 'Basis mapping' ? 'Basis paths' : name}
                     </button>
                   ))}
+                  {panels.some((i) => dimensions[i] === 3) && (
+                    <button aria-pressed={rotate} onClick={() => setRotate((value) => !value)}>
+                      Auto rotate
+                    </button>
+                  )}
+                  <button
+                    aria-pressed={followVectors}
+                    title="Fit the line or rectangular grid around all vector tips"
+                    onClick={() => {
+                      interact()
+                      history.record(snapshot())
+                      setFollowVectors(!followVectors)
+                    }}
+                  >
+                    Follow vectors
+                  </button>
+                  {planeSide !== undefined && (
+                    <button
+                      aria-pressed={!!cams[planeSide].planeOnly}
+                      aria-current={cams[planeSide].planeOnly || undefined}
+                      onClick={() => {
+                        interact()
+                        resetFocus()
+                        setPlot(planeSide ? 'Columns' : 'Rows')
+                        setCams((prev) =>
+                          prev.map((cam, side) =>
+                            side === planeSide
+                              ? cam.planeOnly
+                                ? { ...cam, planeOnly: false }
+                                : { ...home, planeOnly: true }
+                              : cam,
+                          ),
+                        )
+                        setPanel(null)
+                      }}
+                    >
+                      Plane only
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -570,6 +787,9 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
         ref={split}
         style={stacked ? { gridTemplateRows: tracks } : { gridTemplateColumns: tracks }}
       >
+        {showHint && controlsOpen && !panel && (
+          <span className="drag-hint">Drag a vector to change both views</span>
+        )}
         {panels.map((i, position) => {
           const { basis, complement } = geometry.sides[i]
           const ambient = i ? m : n
@@ -618,7 +838,8 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
                 key={[m, n, version].join('/')}
                 {...{
                   side: i,
-                  autoRotate: motionEnabled && !inspectingEntry,
+                  autoRotate: rotate && !inspectingEntry,
+                  interact,
                   fixedRange: preview?.range ?? fixedRange,
                   presenting: !controlsOpen,
                   pinned: fixed,
@@ -633,6 +854,7 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
                   vectors: i ? (preview ? transpose(sceneA) : cols) : sceneA,
                   basis,
                   complement,
+                  followVectors,
                   visible: shown,
                   x: sceneX,
                   b: preview ? product(sceneA, sceneX) : b,
@@ -645,26 +867,28 @@ export default function MatrixPlayground({ backHref }: { backHref?: string }) {
                   setCam: (c) => setCams((prev) => prev.map((v, j) => (i === j ? c : v))),
                 }}
               />
-              <div
-                className="legend"
-                role="group"
-                aria-label={shapeNames[i][0] + ' in ' + coord(ambient)}
-              >
-                {shapeNames[i].map((shape, k) => {
-                  const dim = k ? complement.length : geometry.rank
-                  const description = 'Dimension ' + dim + ' in ' + coord(ambient)
-                  return shown[k] ? (
-                    <span
-                      key={shape}
-                      className={k ? 'null' : 'span'}
-                      title={description}
-                      aria-description={description}
-                    >
-                      {shape}
-                    </span>
-                  ) : null
-                })}
-              </div>
+              {!(cams[i].planeOnly && planeSide === i) && (
+                <div
+                  className="legend"
+                  role="group"
+                  aria-label={shapeNames[i][0] + ' in ' + coord(ambient)}
+                >
+                  {shapeNames[i].map((shape, k) => {
+                    const dim = k ? complement.length : geometry.rank
+                    const description = 'Dimension ' + dim + ' in ' + coord(ambient)
+                    return shown[k] ? (
+                      <span
+                        key={shape}
+                        className={k ? 'null' : 'span'}
+                        title={description}
+                        aria-description={description}
+                      >
+                        {shape}
+                      </span>
+                    ) : null
+                  })}
+                </div>
+              )}
             </div>
           )
         })}

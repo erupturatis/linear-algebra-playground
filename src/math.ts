@@ -57,7 +57,18 @@ export function replaceVector(a: Matrix, side: number, i: number, v: Vec) {
     : a.map((row, j) => row.map((t, k) => (k === i ? v[j] : t)))
 }
 export type Snap = { value: Vec; guide: Vec | null; label: string }
-export function snap(v: Vec, others: Matrix, radius: number, locked = -1, step = 1): Snap {
+// A constrained drag can only snap to points in the original plane.
+const inPlane = (p: Vec, normal?: Vec) =>
+  !normal || Math.abs(dot(p, normal)) <= 16 * Number.EPSILON * norm(p)
+
+export function snap(
+  v: Vec,
+  others: Matrix,
+  radius: number,
+  locked = -1,
+  step = 1,
+  planeNormal?: Vec,
+): Snap {
   const fallback = { value: v, guide: null, label: '' }
   if (!radius) return fallback
   const tick = (value: number) => round(Math.round(value / step) * step)
@@ -66,7 +77,7 @@ export function snap(v: Vec, others: Matrix, radius: number, locked = -1, step =
     if (Math.abs(v[locked] - nearest) > radius) return fallback
     return { value: v.map((t, k) => (k === locked ? nearest : t)), guide: null, label: 'Grid' }
   }
-  const acceptable = (w: Vec) => norm(sub(v, w)) <= radius
+  const acceptable = (w: Vec) => norm(sub(v, w)) <= radius && inPlane(w, planeNormal)
   const origin = zero(v.length)
   if (acceptable(origin)) return { value: origin, guide: null, label: 'Origin' }
   const candidates: Snap[] = []
@@ -82,7 +93,7 @@ export function snap(v: Vec, others: Matrix, radius: number, locked = -1, step =
       const t = round(dot(base, u) / norm(r))
       offer(scale(r, t), r, 'Parallel')
     }
-    if (all.length === 2 && v.length === 3) {
+    if (!planeNormal && all.length === 2 && v.length === 3) {
       const w = project(base, all)
       offer(w, w, 'In plane')
     }
@@ -109,6 +120,8 @@ export function screenSnap(
   others: Matrix,
   projectScreen: (a: Vec) => Vec,
   pixels: number,
+  rayParameter?: (v: Vec, t: number) => number,
+  planeNormal?: Vec,
 ): Snap | null {
   const pointer = projectScreen(v)
   if (norm(pointer) <= pixels) return { value: zero(3), label: 'Origin', guide: null }
@@ -117,6 +130,7 @@ export function screenSnap(
   const screenUnit = Math.max(...eye(3).map((u) => norm(projectScreen(u))))
   for (const [i, vector] of [...others, ...eye(3)].entries()) {
     const isAxis = i >= others.length
+    if (isAxis && !inPlane(vector, planeNormal)) continue
     const line = projectScreen(vector)
     const length = norm(line)
     // An almost end-on line gives an unstable depth from a small screen motion.
@@ -124,8 +138,11 @@ export function screenSnap(
     let t = dot(pointer, line) / dot(line, line)
     const dist = norm(sub(pointer, scale(line, t)))
     if (dist > pixels * (isAxis ? 0.7 : 1)) continue
+    if (rayParameter) t = rayParameter(vector, t)
+    if (!Number.isFinite(t)) continue
     const point = Math.round(t * (isAxis ? 1 : 2)) / (isAxis ? 1 : 2)
-    if (Math.abs(t - point) * length < pixels) t = point
+    if (norm(sub(projectScreen(scale(vector, t)), projectScreen(scale(vector, point)))) < pixels)
+      t = point
     const value = scale(vector, round(t))
     // Break visually close ties by depth, then prefer another vector over an axis.
     const score = dist + Math.min(norm(sub(v, value)), 1) * 2 + (isAxis ? 1 : 0)
@@ -145,9 +162,13 @@ export function freeDrag3D(
   scalePx: number,
   sticky: boolean,
   strength = 1,
+  rayParameter?: (v: Vec, t: number) => number,
+  planeNormal?: Vec,
 ) {
   const radius = Math.min(10 / scalePx, 0.23) * strength
-  const hit = screenSnap(v, others, delta, (sticky ? 13 : 8) * strength) ?? snap(v, others, radius)
+  const hit =
+    screenSnap(v, others, delta, (sticky ? 13 : 8) * strength, rayParameter, planeNormal) ??
+    snap(v, others, radius, -1, 1, planeNormal)
   const preview = norm(sub(hit.value, v)) > radius * 1.5
   return { hit, preview }
 }
@@ -199,4 +220,14 @@ export const snapStrength = (pixels: number) => Math.min(1, Math.max(0, (pixels 
 // Compare actual coordinates, never the projected positions on the screen.
 export function equalVectorIndices(vectors: Matrix, index: number) {
   return vectors.flatMap((v, i) => (v.every((value, k) => value === vectors[index][k]) ? [i] : []))
+}
+
+// Screen right, screen down, and (in 3D) the direction toward the viewer.
+export function cameraAxes(d: number, { angle: a, tilt: t }: { angle: number; tilt: number }) {
+  if (d < 3) return [axis(d, 0), scale(axis(d, 1), -1)]
+  return [
+    [Math.cos(a), 0, -Math.sin(a)],
+    [Math.sin(a) * Math.sin(t), -Math.cos(t), Math.cos(a) * Math.sin(t)],
+    [Math.sin(a) * Math.cos(t), Math.sin(t), Math.cos(a) * Math.cos(t)],
+  ]
 }

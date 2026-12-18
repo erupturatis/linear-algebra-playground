@@ -203,3 +203,33 @@ test('example transforms agree with their geometric descriptions', () => {
   check(plane.a, 2)
   close(product(plane.a, plane.x), [2, -1, 1])
 })
+
+test('planar drags allow precise alignment without snapping to a different plane', () => {
+  const others = [
+    [1, 0, 1],
+    [0, 1, 1],
+  ]
+  const normal = unit([1, 1, -1])
+  const drag = (v: number[]) => freeDrag3D(v, others, screen, 100, false, 1, undefined, normal).hit
+  const aligned = drag([1.51, 0.03, 1.54])
+  assert.equal(aligned.label, 'Parallel')
+  close(aligned.value, [1.5, 0, 1.5])
+  const perpendicular = drag([1, -1.98, -0.98])
+  assert.equal(perpendicular.label, 'Perpendicular')
+  assert.ok(Math.abs(dot(perpendicular.value, others[0])) < 1e-10)
+  const offAxis = freeDrag3D(
+    [0.02, 1.2, 1.22],
+    [
+      [1, 1, 2],
+      [-1, 1, 0],
+    ],
+    screen,
+    100,
+    false,
+    1,
+    undefined,
+    normal,
+  ).hit
+  assert.notEqual(offAxis.label, 'Axis')
+  assert.ok(Math.abs(dot(offAxis.value, normal)) < 1e-10)
+})

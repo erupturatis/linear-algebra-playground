@@ -1,5 +1,6 @@
 import { examples } from '../src/presets.ts'
-import { replaceVector, transpose, type Matrix, type Vec } from '../src/math.ts'
+import { add, scale, unit, replaceVector, transpose, type Matrix, type Vec } from '../src/math.ts'
+import type { Camera } from '../src/shared.tsx'
 import type { PlaygroundFrame } from '../src/playback.ts'
 
 export const fps = 60
@@ -70,25 +71,48 @@ export function recording(t: number, name = 'A plane in 3D'): RecordingFrame {
 
 // On z = x + y, c1 and c2 form a basis for the column space.
 export const basisDuration = 10
-export function basisRecording(t: number): PlaygroundFrame & { draw: number[] } {
-  const turn = ease(t, 0, basisDuration)
-  // Accelerate for the first fifth, then follow the ellipse at a steady rate.
-  const u = Math.max(0, Math.min(1, (t - 4.1) / 5.55))
+const sideTilt = (11 * Math.PI) / 180
+// [7,13,20] is parallel to Ax × (1,1,-1) for the initial weights.
+const sideView = add(
+  scale(unit([7, 13, 20]), Math.cos(sideTilt)),
+  scale(unit([-1, -1, 1]), Math.sin(sideTilt)),
+)
+const sideAngle = Math.atan2(sideView[0], sideView[2])
+const sideElevation = Math.asin(sideView[1])
+
+export function basisRecording(t: number): PlaygroundFrame & { draw: number[]; support: number } {
+  // The side view looks along Ax × (1,1,-1), tilted 11° toward the near
+  // normal. Ax stays parallel to the screen, so the projected angle is 90°.
+  const approach = ease(t, 0, 2.8)
+  const reveal = ease(t, 3.9, 5.2) - ease(t, 5.85, 7.15)
+  const angle = -0.68 + 0.16 * approach
+  const tilt = 0.32 + 0.065 * approach
+  const dodge = ease(t, 8.24, 8.67) - ease(t, 9.12, 9.52)
+  const camera: Partial<Camera> = {
+    angle: angle + (sideAngle - angle) * reveal,
+    tilt: tilt + (sideElevation - tilt) * reveal,
+    sceneScale: 0.76,
+    labelOffsets: { 0: [0.8, -0.72], 1: [0.5, -0.94], [-1]: [0.68 - 1.23 * dodge, 1.05 - 0.3 * dodge] },
+    rightAngle: ease(t, 4.86, 5.22) - ease(t, 5.83, 6.19),
+  }
+  // With the camera parked, vary both coefficients along an offset ellipse.
+  // Keep the vector away from the sightline of the normal and the origin.
+  const u = Math.max(0, Math.min(1, (t - 7.15) / 2.75))
   const travel = u < 0.2 ? 3.125 * u * u : u > 0.8 ? 1 - 3.125 * (1 - u) ** 2 : (u - 0.1) / 0.8
   const phase = travel * Math.PI * 2
-  // Follow an ellipse in coefficient space. Both the path and Ax are computed
-  // by the playground, including the sign change in each weighted column.
   const x = [
-    1.65 * Math.cos(phase) + 0.62 * Math.sin(phase),
-    -1.35 * Math.cos(phase) + 1.08 * Math.sin(phase),
+    1.28 + 0.37 * Math.cos(phase) - 0.36 * Math.sin(phase),
+    -1.01 - 0.34 * Math.cos(phase) - 0.76 * Math.sin(phase),
   ]
   return {
     example: 'A plane in 3D',
     controlsOpen: false,
     plot: 'Columns',
     x,
-    cameras: [{}, { angle: -0.15 - 1.03 * turn, tilt: -0.42 + 0.24 * turn, sceneScale: 0.76 }],
+    cameras: [{}, camera],
     range: 2.55,
+    // Clear the supporting construction while the normal crosses the second column.
+    support: 1 - ease(t, 3.92, 4.4) + ease(t, 6.65, 7.13),
     // The two columns, two head-to-tail additions, then their resultant.
     draw: [
       ease(t, 0, 0.68),

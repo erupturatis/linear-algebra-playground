@@ -1,0 +1,115 @@
+#matrix-playground {
+  .row-lesson {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    outline: none;
+    container-type: size;
+    background: var(--night);
+  }
+  .lesson-plot {
+    position: absolute;
+    inset: 0 0 11% 0;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .lesson-rows,
+  .lesson-columns {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  .lesson-rows {
+    bottom: calc(50% * var(--split));
+  }
+  .lesson-columns {
+    top: 50%;
+    opacity: var(--split);
+    transform: translateY(calc(100% * (1 - var(--split))));
+    border-top: 1px solid var(--line);
+  }
+  @container (aspect-ratio > 1/1) {
+    .lesson-rows {
+      bottom: 0;
+      right: calc(50% * var(--split));
+    }
+    .lesson-columns {
+      top: 0;
+      left: 50%;
+      border-top: 0;
+      border-left: 1px solid var(--line);
+      transform: translateX(calc(100% * (1 - var(--split))));
+    }
+  }
+  .lesson-plot .scene {
+    bottom: 0;
+  }
+  .lesson-plot .scene,
+  .lesson-plot .scene * {
+    pointer-events: none !important;
+  }
+
+  .lesson-math {
+    position: absolute;
+    inset: auto 0 max(4.5%, min(calc(55.5% - 60cqmin), calc(55.5% - 50% * var(--split))));
+    display: grid;
+    justify-content: center;
+    align-items: center;
+    color: #e6ecff;
+    font-size: clamp(16px, 3.55cqmin, 44px);
+    pointer-events: none;
+  }
+  .lesson-math > span {
+    grid-area: 1/1;
+    text-align: center;
+  }
+  .lesson-ui {
+    position: absolute;
+    top: max(10px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--glass);
+    border: 1px solid var(--line2);
+    border-radius: 14px;
+    padding: 4px;
+    width: min(440px, calc(100% - 24px));
+    transition: opacity 0.18s;
+  }
+  .lesson-ui button {
+    min-width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .lesson-ui button:hover {
+    background: #ffffff0a;
+  }
+  .lesson-ui .explore {
+    font-size: 13px;
+    color: var(--acc);
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .lesson-ui input {
+    flex: 1;
+    min-width: 30px;
+    accent-color: var(--acc);
+    cursor: pointer;
+  }
+  .row-lesson[data-playing='true'] .lesson-ui:not(:hover, :has(:focus-visible)) {
+    opacity: 0;
+  }
+  .row-lesson[data-clean='true'] .lesson-ui {
+    visibility: hidden;
+    transition: none;
+  }
+  .toolbar .examples .lesson-button {
+    color: var(--acc);
+    justify-content: flex-start;
+    gap: 8px;
+    flex-wrap: nowrap;
+    text-align: left;
+  }
+}

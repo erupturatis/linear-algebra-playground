@@ -1,3 +1,6 @@
+import { spanPatch, coveredFraction, projection3D, orbitSpeed, niceStep } from './projection'
+import type { RowSpanFrame, ActionFrame } from './rowSpan'
+import { DepthAxes } from './DepthAxes'
 import { flushSync } from 'react-dom'
 import {
   useEffect,
@@ -12,6 +15,7 @@ import {
   add,
   axis,
   chain,
+  cameraAxes,
   changedCoordinates,
   dot,
   eye,
@@ -33,10 +37,13 @@ import {
 } from './math'
 import { MathText, fmt, subscript, type Camera, type Focus } from './shared'
 type Props = {
+  followVectors?: boolean
+  lesson?: RowSpanFrame | ActionFrame
   side: number
   projection: boolean
   projector: boolean
   autoRotate: boolean
+  interact: () => void
   presenting: boolean
   transitioning: boolean
   pinned: Focus | null
@@ -68,6 +75,7 @@ type Drag = {
   camera: Camera
   size: number
   moved: boolean
+  planeNormal?: Vec
   pending?: Vec
   raw?: Vec
 }
@@ -79,22 +87,14 @@ const xyz = 'xyz'
 const clamp = (a: number, l: number, h: number) => Math.max(l, Math.min(a, h))
 const segment = (a: Vec, b: Vec) => 'M' + a.join(' ') + 'L' + b.join(' ')
 const perp = (v: Vec) => [-v[1], v[0]]
-const niceStep = (v: number) => {
-  const decade = 10 ** Math.floor(Math.log10(v))
-  return decade * ([1, 2, 5, 10].find((i) => decade * i >= v) ?? 10)
-}
-function cameraAxes(d: number, { angle: a, tilt: t }: Camera) {
-  if (d < 3) return [axis(d, 0), scale(axis(d, 1), -1)]
-  return [
-    [Math.cos(a), 0, -Math.sin(a)],
-    [Math.sin(a) * Math.sin(t), -Math.cos(t), Math.cos(a) * Math.sin(t)],
-  ]
-}
 export function Scene({
+  followVectors = false,
+  lesson,
   side,
   projection,
   projector,
   autoRotate,
+  interact,
   presenting,
   transitioning,
   pinned,
@@ -118,6 +118,7 @@ export function Scene({
   cam,
   setCam,
 }: Props) {
+  const action = lesson && 'showInput' in lesson ? lesson : undefined
   const scene = useRef<SVGSVGElement>(null)
   const [size, resize] = useState([0, 0])
   const drag = useRef<Drag | null>(null)
@@ -127,7 +128,11 @@ export function Scene({
   useLayoutEffect(() => {
     const el = scene.current!
     const ob = new ResizeObserver(([e]) => {
-      const update = () => resize([e.contentRect.width, e.contentRect.height])
+      // Extend the floor behind floating controls without changing the camera.
+      const { width, height } = e.contentRect
+      const css = getComputedStyle(el.parentElement!)
+      const bleed = Math.max(parseFloat(css.top) || 0, parseFloat(css.bottom) || 0)
+      const update = () => resize([width, height, css.clipPath === 'none' ? 0 : bleed])
       // During a drawer transition the SVG must match its new bounds before paint.
       flushSync(update)
     })
@@ -158,7 +163,7 @@ export function Scene({
         now > resumeAt.current &&
         !document.hidden
       ) {
-        advance(dt * 0.000075 * Math.min(1, (now - resumeAt.current) / 350))
+        advance((dt / 1000) * orbitSpeed * Math.min(1, (now - resumeAt.current) / 350))
       }
       frameId = requestAnimationFrame(tick)
     }
@@ -176,6 +181,7 @@ export function Scene({
       return
     if (!e.deltaY) return
     e.preventDefault()
+    interact()
     pauseOrbit()
     setCam({ ...cam, zoom: clamp(cam.zoom * Math.exp(-e.deltaY * 0.0018), 0.02, 50) })
   })
@@ -189,6 +195,7 @@ export function Scene({
     d = vectors[0].length,
     left = side === 0,
     orbit = d === 3
+  const gridMargin = orbit ? (size[2] ?? 0) : 0
   const original = left ? x : b
   const projectedX = left && projection ? project(x, basis) : null
   const list = vectors
@@ -196,11 +203,15 @@ export function Scene({
   const sums = mapping ? chain(terms, x) : []
   const o = [w / 2, h / 2],
     z = zero(d)
-  const [right, down] = cameraAxes(d, cam)
+  const [right, down, towardEye] = cameraAxes(d, cam)
   // Use the same fixed world range in both plots.
   const sceneScale = orbit ? (cam.sceneScale ?? 1) : 1
   const shortSide = Math.min(w, h) * sceneScale
   const radius = d === 1 ? w * 0.395 : shortSide * 0.395
+  const patch =
+    followVectors && d >= 2 && visible[0]
+      ? spanPatch(list, basis.length, fixedRange / (cam.zoom * 9))
+      : null
   const displayed = [
     ...list,
     ...sums,
@@ -210,10 +221,12 @@ export function Scene({
   const s = drag.current?.size ?? (radius / fixedRange) * cam.zoom
   // Keep the grid interval stable as the drawer changes the available height.
   const gridScale = ((0.395 * Math.min(w, window.innerHeight)) / fixedRange) * cam.zoom
-  const step = niceStep(40 / gridScale),
+  const camera = orbit ? projection3D(cam, s, shortSide) : null
+  // Keep the 3D grid and ticks in sync across devices and capture sizes.
+  const step = camera?.step ?? niceStep(40 / gridScale),
     distance = ((d === 1 ? w : shortSide) * 0.51) / s
   const count = Math.ceil(Math.hypot(w, h) / s / step)
-  const delta = (v: Vec) => [s * dot(v, right), s * dot(v, down)]
+  const delta = camera?.project ?? ((v: Vec) => [s * dot(v, right), s * dot(v, down)])
   const point = (v: Vec) => add(o, delta(v))
   const fontSize = presenting
     ? clamp(Math.min(w, h) * 0.045, 20, 34)
@@ -237,6 +250,12 @@ export function Scene({
       lock,
       start: offset(e),
       original: i === -1 ? x : list[i],
+      // A third unconstrained 3D vector would immediately leave the span.
+      // Keep direct drags in the plane. Axis handles remain fully editable.
+      planeNormal:
+        followVectors && orbit && i >= 0 && lock < 0 && list.length === 3 && basis.length === 2
+          ? complement[0]
+          : undefined,
       camera: cam,
       size: s,
       moved: false,
@@ -268,6 +287,7 @@ export function Scene({
     }
     const diff = sub(offset(e), g.start)
     if (norm(diff) < 3 && !g.moved) return
+    if (!g.moved) interact()
     g.moved = true
     const { index: i, lock } = g
     if (i === -2) {
@@ -279,12 +299,17 @@ export function Scene({
         })
       return
     }
-    const a = axis(d, lock),
-      u = delta(a)
-    const v =
-      lock < 0
-        ? scale(add(scale(right, diff[0]), scale(down, diff[1])), 1 / s)
-        : scale(a, dot(diff, u) / Math.max(dot(u, u), norm(u) * s * 0.25, 0.0001))
+    const a = axis(d, lock)
+    const v = camera
+      ? g.planeNormal
+        ? camera.dragInPlane(g.original, diff, g.planeNormal)
+        : camera.drag(g.original, diff, lock < 0 ? undefined : a)
+      : scale(add(scale(right, diff[0]), scale(down, diff[1])), 1 / s)
+    const sensitivity = camera
+      ? lock < 0
+        ? camera.gain(g.original)
+        : norm(camera.tangent(g.original, a))
+      : s
     const next = add(g.original, v)
     const others = vectors.filter((_, k) => k !== i)
     const strength = snapStrength(norm(diff))
@@ -295,15 +320,17 @@ export function Scene({
             next,
             others,
             delta,
-            s,
+            sensitivity,
             guide?.label === 'Parallel' || guide?.label === 'Axis',
             strength,
+            camera?.rayParameter,
+            g.planeNormal,
           )
         : {
             hit: snap(
               next,
               others,
-              snapping ? strength * Math.min(9 / Math.max(1, lock < 0 ? s : norm(u)), 0.23) : 0,
+              snapping ? strength * Math.min(9 / Math.max(1, sensitivity), 0.23) : 0,
               lock,
               Math.min(step, 1),
             ),
@@ -311,7 +338,7 @@ export function Scene({
           }
     g.raw = next
     g.pending = preview ? hit.value : undefined
-    setGuide(hit.label ? hit : null)
+    setGuide(hit.label ? hit : g.planeNormal ? { ...hit, label: 'In plane' } : null)
     const value = preview ? next : hit.value
     change(i, value)
     const changed = changedCoordinates(g.original, value)
@@ -350,7 +377,11 @@ export function Scene({
     hits: ReactNode[] = []
   const anchor = selected === null ? null : selected === -1 ? x : list[selected]
   const handles: ReactNode[] = []
-  const shafts = displayed.map(delta)
+  const obstacles = displayed.map((v) => [o, delta(v)])
+  if (patch?.grid && !lesson) {
+    const corners = patch.corners.map(point)
+    corners.forEach((start, i) => obstacles.push([start, sub(corners[(i + 1) % corners.length], start)]))
+  }
   const reserved: Vec[] = displayed.map((v) => [...point(v), 6])
   reserved.push([...o, 12])
   // Retain a label's last good direction as the camera passes a crowded angle.
@@ -370,7 +401,7 @@ export function Scene({
     eye(d).forEach((a, i) => {
       const active = activeAxis === i
       if (drag.current?.moved && !active) return
-      let dir = unit(delta(a))
+      let dir = unit(camera!.tangent(anchor, a))
       const outside = (q: Vec) => q[0] < 10 || q[0] > w - 10 || q[1] < 10 || q[1] > h - 10
       const along = (length: number) => add(p, scale(dir, length))
       if (outside(along(65))) dir = scale(dir, -1)
@@ -430,12 +461,13 @@ export function Scene({
     priority = false,
     opacity = 1,
     members?: number[],
+    offset?: [number, number],
   ) {
     const v = norm(dir) > 0 ? unit(dir) : [0, -1]
     if (p[0] < 0 || p[0] > w || p[1] < 0 || p[1] > h) return
     const width = Math.max(22, text.length * (members ? 11 : 10)) * (fontSize / 21)
-    let q = p
-    {
+    let q = offset ? add(p, scale(offset, fontSize)) : p
+    if (!offset) {
       const inset = fontSize * 0.65
       const angles = [0, 0.88, -0.88, 1.57, -1.57, 2.4, -2.4]
       const key = text + '/' + labels.length
@@ -458,10 +490,10 @@ export function Scene({
             const dy = (tw === 6 ? inset + 5 : fontSize + 2) - Math.abs(py - ty)
             if (dx > 0 && dy > 0) penalty += 10 + Math.min(dx, dy) * 2
           }
-          // Test the nearest point of each visible shaft, not just its tip.
-          for (const [dx, dy] of shafts) {
-            const t = clamp(((px - o[0]) * dx + (py - o[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1)
-            const gap = Math.hypot((px - o[0] - t * dx) / (width / 2 + 3), (py - o[1] - t * dy) / inset)
+          // Keep the text clear of arrow shafts and the fitted outline.
+          for (const [[sx, sy], [dx, dy]] of obstacles) {
+            const t = clamp(((px - sx) * dx + (py - sy) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+            const gap = Math.hypot((px - sx - t * dx) / (width / 2 + 3), (py - sy - t * dy) / inset)
             if (gap < 1) penalty += (1 - gap) * 24
           }
           if (penalty < best) {
@@ -524,7 +556,75 @@ export function Scene({
     }
     return path
   }
+  // The line and plane can switch roles when the rank changes. Only shade
+  // the pair when both subspaces are visible in the same 3D view.
+  const paired =
+    orbit &&
+    visible[0] &&
+    (visible[1] || !!lesson?.plane || !!patch?.grid) &&
+    basis.length + complement.length === 3 &&
+    basis.length > 0 &&
+    complement.length > 0
+  const normal = basis.length === 1 ? basis[0] : complement[0]
+  const depth = paired ? dot(normal, towardEye) : 0
+  const reveal = paired && !left && complement.length === 1 ? (cam.rightAngle ?? 0) : 0
+  const panel = patch?.grid
+    ? { corners: patch.corners.map(delta), grid: patch.grid.map((pair) => pair.map(delta)) }
+    : camera && paired
+      ? camera.panel(basis.length === 2 ? basis : complement, lesson?.plane)
+      : null
+  // Fade just beyond the rectangle in the same plane as the grid.
+  const fringe = patch?.grid && (
+    <g fill={blue} pointerEvents="none">
+      {range(10).map((i) => (
+        <path
+          key={i}
+          opacity={0.022 * (1 - i / 11)}
+          d={
+            'M' +
+            patch.corners.map((p) => point(scale(p, 1 + 0.005 * (i + 1))).join(',')).join('L') +
+            'Z'
+          }
+        />
+      ))}
+    </g>
+  )
+  const planeOnly = orbit && !!panel && cam.planeOnly
+  const points = panel?.corners.map((p) => add(o, p).join(',')).join(' ')
+  const polyline = (lines: Vec[][]) => lines.map(([a, b]) => segment(add(o, a), add(o, b))).join('')
   function surface(bas: Matrix, color: string, key: string) {
+    if (key === 'basis' && patch?.line && !panel) {
+      const end = patch.line
+      const other = scale(end, -1)
+      marks.push(
+        <g className="vector-span-line" key={key} opacity={tracing ? 0.4 : 1}>
+          {line(other, end, blue, 8, '', 0.12)}
+          {line(other, end, blue, 2.7)}
+          <circle
+            cx={point(other)[0]}
+            cy={point(other)[1]}
+            r={Math.min(3.4, norm(delta(end)) * 0.14)}
+            fill={blue}
+          />
+        </g>,
+      )
+      return
+    }
+    if (!patch && lesson && lesson.line && lesson.plane < 1) {
+      // The first row spans the centre line of the growing grid.
+      const end = scale(unit(list[0]), camera!.halfEdge * lesson.line)
+      const other = scale(end, -1)
+      marks.push(
+        <g key="span-line" opacity={1 - lesson.plane}>
+          {line(other, end, blue, 8, '', 0.11)}
+          {line(other, end, blue, 2.6)}
+          {[end, other].map((v, i) => (
+            <circle key={i} cx={point(v)[0]} cy={point(v)[1]} r={3.3} fill={blue} />
+          ))}
+        </g>,
+      )
+    }
+    if (!patch && lesson && !lesson.plane) return
     const dim = bas.length
     if (!dim) {
       marks.push(
@@ -533,16 +633,53 @@ export function Scene({
       label(o, '{0}', color, [-1, 1])
     } else if (dim === 1 && orbit) {
       // Project a finite, two-sided segment. Near end-on it shrinks to a point.
-      const u = scale(bas[0], distance * 0.82)
-      const ends = [point(u), point(scale(u, -1))]
+      const u =
+        key === 'basis' && patch?.line
+          ? scale(bas[0], norm(patch.line))
+          : scale(bas[0], distance * 0.82 * (action?.nullSize ?? 1))
+      const near = depth < 0 ? scale(u, -1) : u
+      const far = scale(near, -1)
+      const hidden = panel ? coveredFraction(delta(far), panel.corners) : 1
+      const exit = camera!.rayParameter(far, hidden)
+      const exitPoint = scale(far, exit)
+      // Blend out the depth distinction when the line lies in the screen.
+      const separation = clamp(Math.abs(depth) / 0.15, 0, 1)
+      const width = paired ? 3 : 1.8
+      for (const end of [near, far]) {
+        obstacles.push([o, delta(end)])
+        reserved.push([...point(end), 6])
+      }
       marks.push(
-        <g key={key} className="space-line" opacity={tracing ? 0.3 : 0.88}>
-          {line(scale(u, -1), u, color, 1.8)}
-          {ends.map(([cx, cy], i) => (
-            <circle key={i} cx={cx} cy={cy} r="2.6" fill={color} />
+        <g key={key} className="space-line" opacity={tracing ? 0.3 : paired ? 1 : 0.88}>
+          {line(z, exitPoint, color, width, '', 1 - separation)}
+          {hidden < 1 && line(exitPoint, far, color, width, '', 1 - 0.18 * separation)}
+          {separation > 0 && line(z, exitPoint, color, width * 0.86, '5 4', separation * 0.76)}
+          {line(z, near, color, width)}
+          {[near, far].map((p, i) => (
+            <circle
+              key={i}
+              cx={point(p)[0]}
+              cy={point(p)[1]}
+              r={paired ? 3.35 : 2.6}
+              fill={color}
+              opacity={i ? 1 - separation * 0.32 : 1}
+            />
           ))}
         </g>,
       )
+      if (reveal && multiply && norm(original) > 0) {
+        // Construct the elbow in world space before projecting its corners.
+        const size = Math.min((shortSide * 0.058) / s, norm(original) * 0.3, norm(near) * 0.35)
+        const a = scale(unit(near), size),
+          b = scale(unit(original), size)
+        const elbow = segment(point(a), point(add(a, b))) + 'L' + point(b).join(',')
+        marks.push(
+          <g key="right-angle" opacity={reveal} fill="none" strokeLinejoin="round">
+            <path d={elbow} stroke="var(--night)" strokeWidth="4.5" opacity=".8" />
+            <path d={elbow} stroke={white} strokeWidth="1.9" />
+          </g>,
+        )
+      }
     } else if (dim === 1) {
       const u = scale(bas[0], distance * 6)
       lines.push(
@@ -551,29 +688,60 @@ export function Scene({
           {line(scale(u, -1), u, color, 2.2, '', 0.9)}
         </g>,
       )
-    } else if (dim === 2 && d === 3) {
-      // Use the horizontal intersection as a stable reference for the grid.
-      const [a, b] = bas
-      const u = Math.hypot(a[1], b[1]) < 1e-8 ? a : unit(sub(scale(a, b[1]), scale(b, a[1])))
-      const v = add(scale(b, dot(a, u)), scale(a, -dot(b, u)))
-      const n = 5,
-        k = (distance * 0.88) / n
-      const corners = [
-        [-1, -1],
-        [1, -1],
-        [1, 1],
-        [-1, 1],
-      ].map(([i, j]) => point(scale(add(scale(u, i), scale(v, j)), n * k)))
+    } else if (dim === 2 && panel && !camera) {
       lines.push(
         <g key={key}>
-          <polygon
-            points={corners.map((p) => p.join(',')).join(' ')}
-            fill={color}
-            fillOpacity=".18"
+          {fringe}
+          <polygon points={points} fill={color} fillOpacity=".18" stroke={color} strokeWidth="1.4" />
+          <path
+            d={polyline(panel.grid)}
+            fill="none"
             stroke={color}
-            strokeOpacity=".6"
+            strokeOpacity={0.47}
+            strokeWidth=".85"
           />
-          <path d={grid(u, v, n, k)} fill="none" stroke={color} strokeOpacity=".43" strokeWidth=".85" />
+        </g>,
+      )
+    } else if (dim === 2 && panel && camera) {
+      // Illuminate the near edge using the direction of the normal.
+      const radiusPx = camera.halfEdge * s * Math.max(0.1, Math.abs(depth))
+      const slope = scale(unit(camera.flat(normal)), depth < 0 ? radiusPx : -radiusPx)
+      const near = add(o, slope),
+        far = sub(o, slope)
+      const light = clamp(Math.abs(depth) * 8, 0, 1) * norm(camera.flat(normal))
+      const fill = 0.205 + 0.05 * Math.abs(depth)
+      const paint = 'surface-' + side
+      lines.push(
+        <g key={key} opacity={lesson && !patch ? Math.min(1, lesson.plane * 6) : 1}>
+          {paired && (
+            <linearGradient
+              id={paint}
+              gradientUnits="userSpaceOnUse"
+              x1={far[0]}
+              y1={far[1]}
+              x2={near[0]}
+              y2={near[1]}
+            >
+              <stop stopColor={color} stopOpacity={fill - 0.082 * light} />
+              <stop offset="1" stopColor={color} stopOpacity={fill + 0.082 * light} />
+            </linearGradient>
+          )}
+          {fringe}
+          <polygon
+            points={points}
+            fill={paired ? 'url(#' + paint + ')' : color}
+            fillOpacity={paired ? 1 : 0.18}
+            stroke={color}
+            strokeOpacity={paired ? 0.82 : 0.6}
+            strokeWidth={paired ? 1.35 : 1}
+          />
+          <path
+            d={polyline(panel.grid)}
+            fill="none"
+            stroke={color}
+            strokeOpacity={paired ? 0.46 : 0.43}
+            strokeWidth=".85"
+          />
         </g>,
       )
     } else {
@@ -581,36 +749,35 @@ export function Scene({
     }
   }
   const tint =
-    visible[0] && basis.length === d ? blue : visible[1] && complement.length === d ? red : null
-  // The floor continues beyond the diagram. Allow for foreshortening at a low tilt.
-  const pulledBack = sceneScale < 1
-  const floorOpacity = pulledBack ? 0.052 : 0.075
-  const floorExtent = pulledBack
-    ? Math.hypot(w, h / Math.max(0.12, Math.abs(Math.sin(cam.tilt)))) / (2 * s)
-    : distance * 1.6
+    visible[0] && basis.length === d && !patch
+      ? blue
+      : visible[1] && complement.length === d
+        ? red
+        : null
   if (d >= 2)
     lines.push(
       <path
         key="grid"
-        d={grid(axis(d, 0), axis(d, orbit ? 2 : 1), orbit ? Math.ceil(floorExtent / step) : count, step)}
-        stroke={tint ?? '#9db4ff'}
-        opacity={tint ? (!orbit ? 0.17 : 0.22) : orbit ? floorOpacity : 0.11}
+        d={
+          camera
+            ? polyline(camera.floor(w, h + 2 * gridMargin))
+            : grid(axis(d, 0), axis(d, 1), count, step)
+        }
+        stroke={tint ?? (paired || lesson ? '#a5b1c5' : '#9db4ff')}
+        opacity={tint ? (!orbit ? 0.17 : 0.22) : paired || lesson ? 0.14 : orbit ? 0.075 : 0.11}
         fill="none"
         strokeWidth=".85"
       />,
     )
   if (visible[0]) surface(basis, blue, 'basis')
   if (visible[1]) surface(complement, red, 'null')
-  // On short stacked plots, allow room beyond each arrow for its axis label.
-  const orbitLength = Math.min(shortSide * 0.438, Math.max(12, shortSide / 2 - 25))
+  const rays = camera?.axes(panel ? normal : undefined)
   const verticalInset = clamp((h - 360) * 0.3, 29, 76)
   const axes = eye(d).map((u, i) => {
-    const projectedAxis = delta(u)
+    const projectedAxis = rays ? rays[2 * i + 1].end : delta(u)
     const dir = unit(projectedAxis)
-    // Keep tick count and world-space endpoints independent of camera angle.
-    const foreshortening = orbit ? norm(projectedAxis) / s : 1
-    const l = orbit
-      ? orbitLength * foreshortening
+    const l = rays
+      ? norm(projectedAxis)
       : i
         ? Math.max(12, h / 2 - verticalInset)
         : w / 2 - Math.max(24, fontSize * 1.25)
@@ -631,30 +798,38 @@ export function Scene({
       ]
     }
     reserved.push([...axisText, fontSize])
-    const unitLength = orbit ? s : norm(projectedAxis)
+    const unitLength = norm(projectedAxis)
     const tickStep = step * Math.max(1, Math.ceil(29 / (unitLength * step || 1)))
-    const nt = clamp(Math.floor(((orbit ? orbitLength : l) - 6) / (unitLength * tickStep || 1)), 0, 60)
+    const nt = clamp(Math.floor((l - 6) / (unitLength * tickStep || 1)), 0, 60)
     const fade = clamp((l - 10) / 26, 0, 1)
     return (
       <g
         key={i}
         className="context"
-        opacity={fade * (tracing && !(mapping && left && focus.col === i) ? 0.44 : 1)}
+        opacity={
+          fade *
+          (paired || lesson ? 0.75 - reveal * 0.48 : 1) *
+          (tracing && !(mapping && left && focus.col === i) ? 0.44 : 1)
+        }
       >
-        <path
-          d={segment(sub(o, scale(dir, l)), head)}
-          stroke="#8594ab"
-          opacity=".66"
-          strokeWidth="1.15"
-        />
-        <path
-          d={
-            segment(add(sub(head, scale(dir, 7)), scale(tickDir, 3)), head) +
-            segment(head, sub(sub(head, scale(dir, 7)), scale(tickDir, 3)))
-          }
-          stroke="#a9b5c6"
-          fill="none"
-        />
+        {!orbit && (
+          <>
+            <path
+              d={segment(sub(o, scale(dir, l)), head)}
+              stroke="#8594ab"
+              opacity=".66"
+              strokeWidth="1.15"
+            />
+            <path
+              d={
+                segment(add(sub(head, scale(dir, 7)), scale(tickDir, 3)), head) +
+                segment(head, sub(sub(head, scale(dir, 7)), scale(tickDir, 3)))
+              }
+              stroke="#a9b5c6"
+              fill="none"
+            />
+          </>
+        )}
         <text
           {...(left && mapping ? trace({ col: i }) : {})}
           className={'axis-label ' + (left && mapping && i === focus.col ? 'matched' : '')}
@@ -664,20 +839,21 @@ export function Scene({
         >
           {left && mapping ? 'e' + subscript(i) : xyz[i]}
         </text>
-        {range(2 * nt + 1).map((k) => {
-          const t = (k - nt) * tickStep
-          if (!t) return null
-          const p = point(scale(u, t))
-          return (
-            <g key={k} opacity={orbit ? clamp((norm(projectedAxis) * tickStep - 4) / 8, 0, 1) : 1}>
-              <path
-                d={segment(sub(p, scale(tickDir, 3)), add(p, scale(tickDir, 3)))}
-                stroke="#8895a9"
-                opacity=".72"
-              />
-            </g>
-          )
-        })}
+        {!orbit &&
+          range(2 * nt + 1).map((k) => {
+            const t = (k - nt) * tickStep
+            if (!t) return null
+            const p = point(scale(u, t))
+            return (
+              <g key={k}>
+                <path
+                  d={segment(sub(p, scale(tickDir, 3)), add(p, scale(tickDir, 3)))}
+                  stroke="#8895a9"
+                  opacity=".72"
+                />
+              </g>
+            )
+          })}
       </g>
     )
   })
@@ -750,18 +926,24 @@ export function Scene({
             : [],
         )
         if (matched[0] !== i) return
+        const weight = action ? action.dotWeights[i] : 1
+        if (!weight) return
         const traced = matched.some(picked)
         const color = green
         const size = Math.min(10 / s, norm(rel) / 3, norm(v) / 3)
         const dx = scale(unit(v), size),
           dy = scale(unit(rel), size)
         marks.push(
-          <g key={'proj' + i} opacity={hasSelection && !traced ? dimmed : 0.58}>
+          <g key={'proj' + i} opacity={weight * (hasSelection && !traced ? dimmed : 0.58)}>
             {line(z, p, green, 2)}
           </g>,
         )
         projections.push(
-          <g className="projection" key={'foot' + i} opacity={hasSelection && !traced ? 0.24 : 1}>
+          <g
+            className="projection"
+            key={'foot' + i}
+            opacity={weight * (hasSelection && !traced ? 0.24 : 1)}
+          >
             {traced && line(z, p, green, 3.2)}
             <path d={segment(point(x), projected)} stroke="#05070d" strokeWidth="4" opacity=".48" />
             <path
@@ -837,6 +1019,17 @@ export function Scene({
     if (tracing) opacity = related ? 1 : dimmed
     else if (kind === 'sum') opacity = left && dots ? 0.39 : 0.82
     else if (i >= 0 && multiply && (!left || !dots)) opacity = 0.48
+    const progress =
+      action && i === -1 ? (left ? action.showInput : action.showOutput) : (lesson?.lengths[i] ?? 1)
+    if (lesson) opacity = Math.min(1, progress * 5)
+    if (action && kind === 'sum') opacity = action.paths * Math.min(1, action.steps[i] * 6)
+    if (action && i >= 0 && kind === 'vector') {
+      const dot = left
+        ? Math.max(...action.dotWeights) - action.dotWeights[i]
+        : action.steps[0] * action.paths
+      const edit = (left ? i === 2 : i === 0) ? 0 : action.highlight
+      opacity *= 1 - 0.7 * Math.max(dot, edit)
+    }
     const attrs = isDrag ? dragEvents(i) : trace(f)
     const isPinned =
       isDrag &&
@@ -849,7 +1042,7 @@ export function Scene({
       <g
         key={key}
         pointerEvents={spinning && kind === 'result' ? 'auto' : undefined}
-        className={'arrow ' + (kind === 'sum' ? 'addition' : resultant ? 'resultant' : '')}
+        className={'arrow ' + (lesson ? '' : kind === 'sum' ? 'addition' : resultant ? 'resultant' : '')}
         style={{
           transformOrigin: a[0] + 'px ' + a[1] + 'px',
           animationDelay: kind === 'sum' ? i * 0.38 + 's' : undefined,
@@ -875,7 +1068,7 @@ export function Scene({
         )}
         {movingTogether && <circle cx={p[0]} cy={p[1]} r="13" fill={color} opacity=".13" />}
         {isPinned && <circle cx={p[0]} cy={p[1]} r="11" fill="none" stroke={color} opacity=".68" />}
-        {(l < 2 || isDrag) && (
+        {!lesson && (l < 2 || isDrag) && (
           <circle
             cx={p[0]}
             cy={p[1]}
@@ -888,7 +1081,7 @@ export function Scene({
         )}
       </g>,
     )
-    if (kind !== 'result') {
+    if (!lesson && kind !== 'result') {
       // Give draggable vectors precedence where a dashed path covers them.
       const place = kind === 'sum' ? hits.unshift.bind(hits) : hits.push.bind(hits)
       place(
@@ -934,21 +1127,69 @@ export function Scene({
         direction,
         kind !== 'result' && !members ? attrs : {},
         on || movingTogether,
-        opacity,
+        lesson ? opacity * clamp((progress - 0.5) * 2, 0, 1) : opacity,
         members,
+        cam.labelOffsets?.[i],
       )
     }
   }
+  if (left && lesson && lesson.guides && lesson.guideOpacity) {
+    const [a, b] = list
+    const guideColor = followVectors ? green : white
+    marks.push(
+      <g key="sum-guides" opacity={lesson.guideOpacity}>
+        {line(
+          a,
+          add(a, scale(b, lesson.guides)),
+          guideColor,
+          followVectors ? 2.45 : 1.8,
+          '6 6',
+          followVectors ? 0.9 : 0.79,
+        )}
+        {line(
+          b,
+          add(b, scale(a, lesson.guides)),
+          guideColor,
+          followVectors ? 2.45 : 1.8,
+          '6 6',
+          followVectors ? 0.9 : 0.79,
+        )}
+      </g>,
+    )
+  }
   list.forEach((v, i) => {
+    if (lesson && !lesson.lengths[i]) return
     const equal = equalVectorIndices(list, i)
     if (i !== equal[0]) return
     const active = equal.find((k) => picked(k) || linked(k))
     const primary = active ?? equal[0]
     const on = active !== undefined
     const name = equal.map(vectorName).join(' = ')
-    const ink = linked(primary) ? blue : on ? (dots && left ? green : white) : '#e6ecff'
+    const ink =
+      action && action.highlight > 0 && (left ? i === 2 : i === 0)
+        ? '#ffd18a'
+        : action && left && action.dotWeights[i]
+          ? green
+          : lesson && left && i === 2 && !action?.showInput
+            ? green
+            : linked(primary)
+              ? blue
+              : on
+                ? dots && left
+                  ? green
+                  : white
+                : '#e6ecff'
     // The shaft follows the selected vector. Each name can be dragged separately.
-    arrow(z, v, primary, name, ink, on ? 3.2 : 2.2, 'vector', equal.length > 1 ? equal : undefined)
+    arrow(
+      z,
+      v,
+      primary,
+      name,
+      ink,
+      lesson ? 3.3 : on ? 3.2 : 2.2,
+      'vector',
+      equal.length > 1 ? equal : undefined,
+    )
   })
   if (mapping && left && focus.col !== undefined) {
     const u = axis(d, focus.col)
@@ -964,10 +1205,29 @@ export function Scene({
     terms.forEach((_, i) => {
       if (!x[i]) return
       const active = focus.col === i
-      arrow(sums[i], sums[i + 1], i, '', active ? white : '#bdc8e3', active ? 3.5 : 2, 'sum')
+      if (action && !action.steps[i]) return
+      const end = action ? add(sums[i], scale(sub(sums[i + 1], sums[i]), action.steps[i])) : sums[i + 1]
+      arrow(
+        sums[i],
+        end,
+        i,
+        '',
+        action ? '#ffd18a' : active ? white : '#bdc8e3',
+        action ? 3.1 : active ? 3.5 : 2,
+        'sum',
+      )
     })
   if (multiply) {
-    arrow(z, original, -1, left ? 'x' : outputName, white, 3.6, left ? 'vector' : 'result')
+    const tip = action && !left ? scale(original, action.showOutput) : original
+    arrow(
+      z,
+      tip,
+      -1,
+      left ? 'x' : outputName,
+      action ? (left ? '#ffd18a' : green) : white,
+      3.6,
+      left ? 'vector' : 'result',
+    )
     if (zeroOutput && !left)
       marks.push(
         <circle key="zero" cx={o[0]} cy={o[1]} r="8" fill="none" stroke={white} strokeWidth="1.5" />,
@@ -976,9 +1236,12 @@ export function Scene({
   const tracedRows = focus.rows ?? (focus.row !== undefined ? [focus.row] : [])
   const outside =
     !transitioning &&
-    displayed.some((v) => {
+    [...displayed, ...(patch?.corners ?? [])].some((v) => {
       // Warn for the whole turn instead of flickering as the tip passes an edge.
-      if (orbit) return norm(v) * s > Math.min(w, h) / 2
+      if (camera && (spinning || !patch)) {
+        const extent = Math.min(w, h) / 2
+        return norm(v) * Math.hypot(camera.pixels, extent * camera.inverseDistance) > extent
+      }
       const [px, py] = point(v)
       return px < 0 || px > w || py < 0 || py > h
     })
@@ -1015,33 +1278,48 @@ export function Scene({
         onDoubleClick={fitPlots}
       >
         <defs>
-          {/* Keep the recorded fade proportional to the plane in every aspect ratio. */}
-          <radialGradient
-            id={'fade' + side}
-            gradientUnits={pulledBack ? 'userSpaceOnUse' : 'objectBoundingBox'}
-            cx={pulledBack ? o[0] : '50%'}
-            cy={pulledBack ? o[1] : '50%'}
-            r={pulledBack ? shortSide * 0.75 : '50%'}
-          >
-            <stop offset="40%" stopColor="white" />
-            <stop offset="100%" stopColor="white" stopOpacity={pulledBack ? 0.12 : 0} />
+          <radialGradient id={'fade' + side} r={orbit ? '74%' : '50%'}>
+            <stop offset={orbit ? '36%' : '40%'} stopColor="white" />
+            <stop offset="100%" stopColor="white" stopOpacity={orbit ? 0.18 : 0} />
           </radialGradient>
-          <mask id={'mask' + side} maskUnits="userSpaceOnUse" x="0" y="0" width={w} height={h}>
-            <rect width={w} height={h} fill={'url(#fade' + side + ')'} />
+          <mask
+            id={'mask' + side}
+            maskUnits="userSpaceOnUse"
+            x="0"
+            y={-gridMargin}
+            width={w}
+            height={h + 2 * gridMargin}
+          >
+            <rect
+              y={-gridMargin}
+              width={w}
+              height={h + 2 * gridMargin}
+              fill={'url(#fade' + side + ')'}
+            />
           </mask>
         </defs>
         <g pointerEvents="none">
           <g className="context" opacity={tracing ? 0.38 : 1} mask={'url(#mask' + side + ')'}>
             {lines}
           </g>
-          {axes}
-          {marks}
-          {projections}
+          {rays && (
+            <DepthAxes
+              rays={rays}
+              panel={points}
+              side={side}
+              width={w}
+              height={h}
+              opacity={(lesson ? 0.62 : 0.9) * (tracing ? 0.38 : 1) * (1 - 0.6 * reveal)}
+            />
+          )}
+          {!planeOnly && axes}
+          {!planeOnly && marks}
+          {!planeOnly && projections}
           <circle cx={o[0]} cy={o[1]} r="3" fill="#e6ecff" />
         </g>
-        {hits}
-        <g pointerEvents="none">{labels}</g>
-        {handles}
+        {!planeOnly && hits}
+        {!planeOnly && <g pointerEvents="none">{labels}</g>}
+        {!planeOnly && handles}
         {drag.current?.pending && (
           <circle
             pointerEvents="none"
@@ -1054,7 +1332,7 @@ export function Scene({
           />
         )}
       </svg>
-      {dots && left && tracedRows.length > 0 && (
+      {!planeOnly && dots && left && tracedRows.length > 0 && (
         <div className="dot-readout" style={{ fontSize: Math.max(15, fontSize * 0.82) }}>
           {tracedRows.map((i) => {
             const rounded = Number(b[i].toPrecision(4))
@@ -1068,7 +1346,7 @@ export function Scene({
           })}
         </div>
       )}
-      {outside && (
+      {!planeOnly && outside && (
         <button className="fit-tip" onClick={fitPlots}>
           Fit plots
         </button>
