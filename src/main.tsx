@@ -17,16 +17,8 @@ import { readShare, shareHash } from './share'
 import { useAutoOrbit } from './useAutoOrbit'
 import { EditHistory } from './editHistory'
 import { RowSpanLesson } from './RowSpanLesson'
-import {
-  actionAt,
-  actionIntroDuration,
-  duration,
-  rows,
-  rowRange,
-  rowSpanAt,
-  input as lessonInput,
-  outputRange,
-} from './rowSpan'
+import { frameState, readLesson, titles, type Lesson } from './lessons'
+import { circleTrace } from './motions'
 import { Scene } from './Scene'
 import { spanPatch } from './projection'
 import { MatrixBox, MathText, cameraDefault, coord, type Focus } from './shared'
@@ -57,10 +49,11 @@ const shapeNames = [
 ]
 const viewNames = ['Matrix only', 'Dot products', 'Basis mapping'] as const
 const defaultLayers = { dots: true, basis: false, projection: false }
+const linkedLesson = () => readLesson(location.hash)
 export default function MatrixPlayground({ backHref, credit }: { backHref?: string; credit?: Credit }) {
-  const [lesson, setLesson] = useState(() =>
-    location.hash === '#matrix-action' ? 'action' : location.hash === '#row-span' ? 'rows' : null,
-  )
+  const [lesson, setLesson] = useState(linkedLesson)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [trace, setTrace] = useState(false)
   const [controlsOpen, setControlsOpen] = useState(true)
   const [a, setA] = useState<Matrix>(initial),
     [x, setX] = useState<Vec>(input)
@@ -153,7 +146,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       ?.continuousOrbit
   const editingEntry = controlsOpen && editorOpen ? editing : null
   const paused = !filming && (captured || !!editingEntry || (controlsOpen && editorOpen && overEntry))
-  const orbit = useAutoOrbit(rows3D, columns3D, paused, setCams)
+  const orbit = useAutoOrbit(rows3D, columns3D, paused, setCams, !!filming)
   const [version, setVersion] = useState(0)
   const [replay, setReplay] = useState(0)
   const [m, n] = [a.length, a[0].length]
@@ -201,6 +194,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     }
   }, [panel, controlsOpen])
   function reset() {
+    frozenAddition.current = false
     history.record(snapshot())
     trimmed.current = undefined
     setPlot('Both')
@@ -208,6 +202,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     setRatio(50)
     setRotate(motionEnabled)
     setMultiply(false)
+    setTrace(false)
     setFollowVectors(false)
     setLayers(defaultLayers)
     setExample(null)
@@ -250,6 +245,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const sceneX = preview?.x ?? x
   // Remounting a plot, or a zero coefficient becoming nonzero, must join
   // the existing addition instead of starting an independent animation.
+  const frozenAddition = useRef(false)
   const additionStart = useRef<number | null>(null)
   const steps = mapping ? sceneX.map(Boolean).join() : ''
   function additionAnimations() {
@@ -270,7 +266,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   }
   useLayoutEffect(() => {
     const now = document.timeline.currentTime
-    additionStart.current = mapping && motionEnabled && typeof now === 'number' ? now : null
+    additionStart.current =
+      !frozenAddition.current && mapping && motionEnabled && typeof now === 'number' ? now : null
   }, [mapping, motionEnabled, replay, version, m, n])
   useLayoutEffect(() => {
     if (!mapping || !motionEnabled) return
@@ -284,6 +281,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     return {
       a,
       x,
+      trace,
       trimmed: trimmed.current,
       example,
       multiply,
@@ -304,6 +302,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     setNotice('')
     previous.current = spaces(state.a).rank
     trimmed.current = state.trimmed
+    setTrace(state.trace)
     setA(state.a)
     setX(state.x)
     setExample(state.example)
@@ -325,8 +324,12 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   // Snapshot links open at the exact shared angle. Manual orbit stays
   // available and the viewer can resume rotation from the View menu.
   const openLink = useEffectEvent(() => {
-    if (location.hash === '#row-span' || location.hash === '#matrix-action') {
-      setLesson(location.hash === '#row-span' ? 'rows' : 'action')
+    const animation = linkedLesson()
+    if (animation) {
+      finishTransition()
+      setControlsOpen(true)
+      setPanel(null)
+      setLesson(animation)
       return
     }
     setLesson(null)
@@ -336,7 +339,14 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       setNotice('This view link is invalid.')
       return
     }
-    applySnapshot({ ...saved, followVectors: !!saved.followVectors, trimmed: undefined })
+    frozenAddition.current = true
+    applySnapshot({
+      ...saved,
+      trace: !!saved.trace,
+      followVectors: !!saved.followVectors,
+      trimmed: undefined,
+    })
+    setControlsOpen(true)
     setPanel(null)
     setRotate(false)
     setVersion((v) => v + 1)
@@ -358,27 +368,9 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     ).playgroundRecorder
     if (!recorder) return
     recorder.seek = (frame) => {
-      const preset = examples.find((item) => item.name === frame.example)
-      if (!preset) throw Error('Unknown example: ' + frame.example)
-      const mode = frame.mode ?? preset.layer
-      const matrix = frame.a ?? preset.a
-      const vector = frame.x ?? preset.x
-      const multiply = mode !== 'matrix'
+      const state = frameState(frame)
       flushSync(() => {
-        applySnapshot({
-          followVectors: false,
-          a: matrix,
-          x: vector,
-          trimmed: undefined,
-          example: frame.a ? null : preset,
-          multiply,
-          layers: { dots: mode === 'dots', basis: mode === 'basis', projection: mode === 'projection' },
-          fixedRange: frame.range ?? plotRange(preset.a, preset.x, multiply, mode === 'basis'),
-          plot: frame.plot ?? 'Both',
-          swapped: frame.swapped ?? false,
-          ratio: frame.ratio ?? 50,
-          cams: [0, 1].map((i) => ({ ...home, ...frame.cameras?.[i] })),
-        })
+        applySnapshot({ ...state, trace: !!state.trace, followVectors: false, trimmed: undefined })
         setControlsOpen(frame.controlsOpen ?? true)
         setPanel(frame.panel ?? null)
         setHot(frame.focus ?? null)
@@ -407,8 +399,10 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   function loadExample(next: Example) {
     interact()
     setNotice('')
+    frozenAddition.current = false
     history.record(snapshot())
     trimmed.current = undefined
+    setTrace(false)
     setA(next.a)
     setX(next.x)
     const range = plotRange(next.a, next.x, true, next.layer === 'basis')
@@ -439,9 +433,11 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     interact()
     resetFocus()
     leavePlaneView()
+    frozenAddition.current = false
     if (name !== mode) {
       setFixedRange(plotRange(a, x, name !== 'Matrix only', name === 'Basis mapping'))
     }
+    if (name === 'Matrix only') setTrace(false)
     setMultiply(name !== 'Matrix only')
     setLayers({
       ...defaultLayers,
@@ -460,8 +456,10 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     history.record(snapshot())
     leaveExample()
     setNotice('')
+    if (columns !== 2) setTrace(false)
     const next = resizeEntries(a, x, rows, columns, trimmed.current)
     trimmed.current = next.stored
+    setTrace(false)
     setA(next.a)
     setX(next.x)
     setFixedRange(plotRange(next.a, next.x, multiply, mapping))
@@ -479,41 +477,41 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       setA((old) => replaceVector(old, side, index, v))
     }
   }
+  const dock = {
+    credit,
+    backHref,
+    fullscreen,
+    setFullscreen,
+    open: controlsOpen,
+    setOpen: setControlsOpen,
+  }
   if (lesson) {
-    const full = lesson === 'action'
     function close() {
       setLesson(null)
-      if (location.hash === '#row-span' || location.hash === '#matrix-action')
+      setControlsOpen(true)
+      if (linkedLesson())
         window.history.replaceState(window.history.state, '', location.pathname + location.search)
     }
     return (
       <RowSpanLesson
-        key={lesson}
-        full={full}
-        autoplay={motionEnabled || !['#row-span', '#matrix-action'].includes(location.hash)}
+        key={lesson.id + '/' + lesson.time}
+        dock={dock}
+        mode={lesson.id}
+        initialTime={lesson.time}
+        autoplay={lesson.time === undefined && (motionEnabled || !linkedLesson())}
         close={close}
-        explore={(time) => {
-          const state = full ? actionAt(Math.max(actionIntroDuration, time)) : null
+        interact={interact}
+        explore={(state) => {
+          interact()
           history.record(snapshot())
+          frozenAddition.current = true
           applySnapshot({
-            ...snapshot(),
-            followVectors: !full,
-            a: state?.vectors ?? rows,
-            x: state ? lessonInput : [1, 1, 1],
-            example: null,
+            ...state,
+            trace: !!state.trace,
+            followVectors: !!state.followVectors,
             trimmed: undefined,
-            multiply: !!state,
-            layers:
-              state && time >= 19.3 ? { dots: false, basis: true, projection: false } : defaultLayers,
-            fixedRange: state ? outputRange : rowRange,
-            plot: state ? 'Both' : 'Rows',
-            swapped: false,
-            ratio: 50,
-            cams: state
-              ? [{ ...state.camera, zoom: outputRange / rowRange }, state.columnCamera]
-              : [rowSpanAt(duration).camera, home],
           })
-          setControlsOpen(true)
+          setVersion((v) => v + 1)
           setPanel('editor')
           setRotate(false)
           close()
@@ -521,6 +519,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       />
     )
   }
+  const paths = trace && multiply && n === 2 ? circleTrace(sceneA, sceneX) : null
   const focused = focus.row !== undefined || focus.rows?.length || focus.col !== undefined || focus.x
   const link = { focus, setHover: hover, setEditing, pin, fixed }
   return (
@@ -545,13 +544,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       }}
       className={[dots ? 'dots' : '', focused ? 'focused' : ''].join(' ')}
     >
-      <PlaygroundDock
-        getHash={() => shareHash(snapshot())}
-        credit={credit}
-        backHref={backHref}
-        open={controlsOpen}
-        setOpen={setControlsOpen}
-      >
+      <PlaygroundDock getHash={() => shareHash(snapshot())} {...dock}>
         <div ref={toolbar} className="toolbar" role="group" aria-label="Playground controls">
           <button
             className="editor-toggle"
@@ -598,32 +591,24 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
           </button>
           {panel === 'examples' && (
             <div className="popup examples" role="group" aria-label="Example matrices">
-              <button
-                className="lesson-button"
-                onClick={() => {
-                  interact()
-                  finishTransition()
-                  resetFocus()
-                  setPanel(null)
-                  setLesson('rows')
-                }}
-              >
-                <Play />
-                Build the row space
-              </button>
-              <button
-                className="lesson-button"
-                onClick={() => {
-                  interact()
-                  finishTransition()
-                  resetFocus()
-                  setPanel(null)
-                  setLesson('action')
-                }}
-              >
-                <Play />
-                Rows to columns
-              </button>
+              <div className="examples-heading">Animations</div>
+              {(Object.keys(titles) as Lesson[]).map((id) => (
+                <button
+                  key={id}
+                  className="lesson-button"
+                  onClick={() => {
+                    interact()
+                    finishTransition()
+                    resetFocus()
+                    setPanel(null)
+                    setLesson({ id })
+                  }}
+                >
+                  <Play />
+                  {titles[id]}
+                </button>
+              ))}
+              <div className="examples-heading">Matrices</div>
               {examples.map((item) => (
                 <button
                   key={item.name}
@@ -682,6 +667,23 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                   >
                     Follow vectors
                   </button>
+                  {n === 2 && (
+                    <button
+                      aria-pressed={trace}
+                      title="Map the circle through x and its image through Ax"
+                      onClick={() => {
+                        interact()
+                        history.record(snapshot())
+                        if (!trace) {
+                          setMultiply(true)
+                          leavePlaneView()
+                        }
+                        setTrace(!trace)
+                      }}
+                    >
+                      Trace circle
+                    </button>
+                  )}
                   {planeSide !== undefined && (
                     <button
                       aria-pressed={!!cams[planeSide].planeOnly}
@@ -721,7 +723,12 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 </button>
               )}
               {mapping && (
-                <button onClick={() => setReplay((v) => v + 1)}>
+                <button
+                  onClick={() => {
+                    frozenAddition.current = false
+                    setReplay((v) => v + 1)
+                  }}
+                >
                   <Play /> Replay addition
                 </button>
               )}
@@ -884,6 +891,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 key={[m, n, version].join('/')}
                 {...{
                   side: i,
+                  path: paths?.[i],
                   autoRotate: filming && ambient !== 3 ? undefined : orbit,
                   interact,
                   fixedRange: preview?.range ?? fixedRange,

@@ -13,6 +13,9 @@
     overflow: hidden;
     cursor: pointer;
   }
+  .row-lesson:not(:has(.lesson-math)) .lesson-plot {
+    bottom: 0;
+  }
   .lesson-rows,
   .lesson-columns {
     position: absolute;
@@ -98,9 +101,7 @@
     accent-color: var(--acc);
     cursor: pointer;
   }
-  .row-lesson[data-playing='true'] .lesson-ui:not(:hover, :has(:focus-visible)) {
-    opacity: 0;
-  }
+
   .row-lesson[data-clean='true'] .lesson-ui {
     visibility: hidden;
     transition: none;
@@ -111,5 +112,66 @@
     gap: 8px;
     flex-wrap: nowrap;
     text-align: left;
+  }
+}
+
+#matrix-playground {
+  .lesson-ui {
+    z-index: 14;
+    top: var(--float-top);
+    pointer-events: auto;
+    @media (max-width: 1130px) {
+      top: auto;
+      bottom: max(8px, env(safe-area-inset-bottom));
+    }
+  }
+  .motion-plots {
+    display: grid;
+    height: 100%;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+    @container (aspect-ratio <= 1/1) {
+      grid-auto-flow: row;
+    }
+  }
+  .motion-pane {
+    position: relative;
+    overflow: hidden;
+  }
+  .row-lesson[data-clean='false'] .lesson-plot {
+    top: calc(var(--float-top) + 46px);
+  }
+  .row-lesson[data-clean='false']:has(.reference-caption) .lesson-plot {
+    top: calc(var(--float-top) + 72px);
+  }
+  @media (max-width: 1130px) {
+    .row-lesson[data-clean='false']:not(:has(.lesson-math)) .lesson-plot {
+      bottom: calc(52px + max(8px, env(safe-area-inset-bottom)));
+    }
+  }
+  .motion-pane .plot .arrow {
+    animation: none;
+  }
+  @media (max-width: 1130px) {
+    .row-lesson[data-clean='false'] .lesson-math {
+      bottom: max(calc(4.5% + 28px), 65px);
+    }
+    .row-lesson[data-clean='false']:has(.lesson-math) .lesson-plot {
+      bottom: max(14%, 96px);
+    }
+  }
+  .reference-caption {
+    position: absolute;
+    top: calc(var(--float-top) + 52px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    color: var(--acc);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  &:has(.row-lesson[data-clean='true']) .controls-drawer {
+    visibility: hidden;
   }
 }

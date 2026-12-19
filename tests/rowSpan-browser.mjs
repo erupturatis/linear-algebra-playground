@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
-import { rows } from '../src/rowSpan.ts'
+import { rowsReady } from '../src/rowSpan.ts'
 
 const browser = await chromium.launch()
 try {
@@ -30,13 +30,16 @@ try {
     await capture('end')
     await click('Replay')
     await page.waitForFunction(() => document.querySelector('.lesson-ui input').valueAsNumber < 1)
+    await scrub.evaluate((el) => {
+      el.valueAsNumber = 0.7
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const before = await page.locator('svg.plot').getAttribute('aria-label')
     await click('Explore matrix')
     await page.locator('.editor').waitFor()
     await capture('explore')
-    assert.equal(await page.locator('.rank').textContent(), 'Rank 2')
-    const vectors = await page.locator('svg.plot').getAttribute('aria-label')
-    for (const row of rows)
-      assert.ok(vectors.includes('(' + row.join(', ').replaceAll('-', '−') + ')'), vectors)
+    assert.equal(await page.locator('.rank').textContent(), 'Rank 1')
+    assert.equal(await page.locator('svg.plot').getAttribute('aria-label'), before)
     await click('Examples')
     await capture('examples')
     await click('Build the row space')
@@ -86,6 +89,30 @@ try {
     await page.reload()
     await scrub.waitFor()
     await seek(31.5)
+    await click('Explore matrix')
+    await page.locator('.editor').waitFor()
+    assert.equal(await page.locator('.rank').textContent(), 'Rank 2')
+    await click('Examples')
+    await click('Three rows, one line')
+    await scrub.waitFor()
+    await scrub.press('End')
+    await page.locator('.vector-span-line').waitFor()
+    assert.equal(await page.locator('.vector-text').count(), 3)
+    await click('Explore matrix')
+    await page.locator('.editor').waitFor()
+    assert.equal(await page.locator('.rank').textContent(), 'Rank 1')
+    await page.goto('http://127.0.0.1:4397/work/linear-algebra/#row-collapse')
+    await scrub.waitFor()
+    await scrub.evaluate((el, ready) => {
+      el.valueAsNumber = ready
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    }, rowsReady)
+    await page.locator('.vector-text').nth(2).waitFor()
+    const colors = await page
+      .locator('.arrow polygon')
+      .evaluateAll((tips) => tips.map((tip) => getComputedStyle(tip).fill))
+    assert.equal(colors.length, 3)
+    assert.equal(new Set(colors).size, 1)
     await click('Explore matrix')
     await page.locator('.editor').waitFor()
     assert.equal(await page.locator('.rank').textContent(), 'Rank 2')

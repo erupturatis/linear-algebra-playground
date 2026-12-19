@@ -1,7 +1,6 @@
 import { spanPatch, coveredFraction, projection3D, niceStep } from './projection'
 import type { RowSpanFrame, ActionFrame } from './rowSpan'
 import { DepthAxes } from './DepthAxes'
-import { flushSync } from 'react-dom'
 import {
   useEffectEvent,
   useLayoutEffect,
@@ -38,6 +37,8 @@ import { MathText, fmt, subscript, type Camera, type Focus } from './shared'
 import type { AutoOrbit } from './useAutoOrbit'
 
 type Props = {
+  construction?: { draw: number[]; support: number }
+  path?: Matrix
   followVectors?: boolean
   lesson?: RowSpanFrame | ActionFrame
   side: number
@@ -89,6 +90,8 @@ const clamp = (a: number, l: number, h: number) => Math.max(l, Math.min(a, h))
 const segment = (a: Vec, b: Vec) => 'M' + a.join(' ') + 'L' + b.join(' ')
 const perp = (v: Vec) => [-v[1], v[0]]
 export function Scene({
+  construction,
+  path,
   followVectors = false,
   lesson,
   side,
@@ -120,26 +123,47 @@ export function Scene({
   setCam,
 }: Props) {
   const action = lesson && 'showInput' in lesson ? lesson : undefined
+  const collapse = lesson && 'contact' in lesson ? lesson : undefined
   const scene = useRef<SVGSVGElement>(null)
   const [touch] = useState(() => matchMedia('(pointer: coarse)').matches)
   const [size, resize] = useState([0, 0])
   const drag = useRef<Drag | null>(null)
   const [selected, select] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    if (selected === null || !touch) return
+    const dismiss = (e: PointerEvent) => {
+      if (!scene.current?.contains(e.target as Node)) {
+        select(null)
+        setAxis(-1)
+      }
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    return () => document.removeEventListener('pointerdown', dismiss, true)
+  }, [selected, touch])
   const [activeAxis, setAxis] = useState(-1)
   const [guide, setGuide] = useState<Snap | null>(null)
   useLayoutEffect(() => {
     const el = scene.current!
+    let pending = 0
     const ob = new ResizeObserver(([e]) => {
       // Extend the floor behind floating controls without changing the camera.
       const { width, height } = e.contentRect
       const css = getComputedStyle(el.parentElement!)
       const bleed = Math.max(parseFloat(css.top) || 0, parseFloat(css.bottom) || 0)
-      const update = () => resize([width, height, css.clipPath === 'none' ? 0 : bleed])
-      // During a drawer transition the SVG must match its new bounds before paint.
-      flushSync(update)
+      const margin = css.clipPath === 'none' ? 0 : bleed
+      // Commit only the last measurement outside the observer notification.
+      cancelAnimationFrame(pending)
+      pending = requestAnimationFrame(() =>
+        resize((prev) =>
+          prev[0] === width && prev[1] === height && prev[2] === margin ? prev : [width, height, margin],
+        ),
+      )
     })
     ob.observe(el)
-    return () => ob.disconnect()
+    return () => {
+      ob.disconnect()
+      cancelAnimationFrame(pending)
+    }
   }, [])
   // Keep the hover local. The shared highlight can also come from the other plot.
   const hoveredTarget = useRef<Element | null>(null)
@@ -147,14 +171,15 @@ export function Scene({
   const pauseOrbit = () => autoRotate?.pause()
   useLayoutEffect(() => {
     if (!autoRotate) return
-    const held = () => !!drag.current || !!hoveredTarget.current?.isConnected
+    const held = () =>
+      !!drag.current || !!hoveredTarget.current?.isConnected || (touch && selected !== null)
     autoRotate.held.add(held)
     autoRotate.pause()
     return () => {
       autoRotate.held.delete(held)
       hoveredTarget.current = null
     }
-  }, [autoRotate])
+  }, [autoRotate, touch, selected])
 
   const zoom = useEffectEvent((e: WheelEvent) => {
     if (
@@ -254,7 +279,7 @@ export function Scene({
       hover(null)
     } else {
       hover(target(i))
-      if (orbit) select(i)
+      if (d >= 2) select(i)
     }
     setAxis(lock)
   }
@@ -267,7 +292,7 @@ export function Scene({
       if (autoRotate && e.pointerType !== 'touch') {
         hoveredTarget.current = e.target === e.currentTarget ? null : (e.target as Element)
       }
-      if (orbit && selected !== null) {
+      if (d >= 2 && selected !== null) {
         const rect = scene.current!.getBoundingClientRect()
         const pointer = [e.clientX - rect.left, e.clientY - rect.top]
         if (norm(sub(pointer, point(selected === -1 ? x : list[selected]))) > 78) select(null)
@@ -275,6 +300,8 @@ export function Scene({
       return
     }
     const diff = sub(offset(e), g.start)
+    // Constrain the raw displacement too, including the Shift bypass on release.
+    if (d === 2 && g.lock >= 0) diff[1 - g.lock] = 0
     if (norm(diff) < 3 && !g.moved) return
     if (!g.moved) interact()
     g.moved = true
@@ -353,7 +380,7 @@ export function Scene({
         select(null)
       } else {
         pin(target(i))
-        if (orbit) select(i)
+        if (d >= 2) select(i)
       }
     }
     if (g.moved || e.type === 'pointercancel') select(null)
@@ -388,12 +415,12 @@ export function Scene({
       reserved.push([...point(p), 16], [...point(add(scale(p, 0.8), scale(x, 0.2))), 16])
       if (dot(p, row) > dot(row, row)) reserved.push([...point(scale(add(row, p), 0.5)), 14])
     }
-  if (anchor && selected !== null && orbit && (selected !== -1 || multiply)) {
+  if (anchor && selected !== null && d >= 2 && (selected !== -1 || multiply)) {
     const p = point(anchor)
     eye(d).forEach((a, i) => {
       const active = activeAxis === i
       if (drag.current?.moved && !active) return
-      let dir = unit(camera!.tangent(anchor, a))
+      let dir = unit(camera ? camera.tangent(anchor, a) : delta(a))
       const outside = (q: Vec) => q[0] < 10 || q[0] > w - 10 || q[1] < 10 || q[1] > h - 10
       const along = (length: number) => add(p, scale(dir, length))
       if (outside(along(65))) dir = scale(dir, -1)
@@ -993,6 +1020,9 @@ export function Scene({
     kind: 'vector' | 'sum' | 'result',
     members?: number[],
   ) {
+    const amount = construction?.draw[kind === 'result' ? 4 : kind === 'sum' ? i + 2 : i] ?? 1
+    if (!amount) return
+    if (amount < 1) tip = add(tail, scale(sub(tip, tail), amount))
     const a = point(tail),
       p = point(tip),
       v = sub(p, a),
@@ -1031,6 +1061,11 @@ export function Scene({
       const edit = (left ? i === 2 : i === 0) ? 0 : action.highlight
       opacity *= 1 - 0.7 * Math.max(dot, edit)
     }
+    if (construction) {
+      if (kind !== 'result') opacity *= construction.support
+      if (kind === 'vector') opacity += (1 - opacity) * (1 - construction.draw[2])
+      opacity *= Math.sqrt(amount)
+    }
     const attrs = isDrag ? dragEvents(i) : trace(f)
     const isPinned =
       isDrag &&
@@ -1064,6 +1099,14 @@ export function Scene({
             <polygon
               points={[p, add(bottom, side), sub(bottom, side)].map((q) => q.join(',')).join(' ')}
               fill={color}
+              {...(collapse &&
+                i === 2 && {
+                  // Keep the inner arrowhead distinct where it meets the first shaft.
+                  paintOrder: 'stroke',
+                  stroke: '#05070d',
+                  strokeLinejoin: 'round',
+                  strokeWidth: 2.4 * collapse.contact,
+                })}
             />
           </>
         )}
@@ -1099,7 +1142,7 @@ export function Scene({
             className={isDrag ? 'grab-tip' : undefined}
             fill="transparent"
             onPointerEnter={() => {
-              if (isDrag && orbit && !drag.current) select(i)
+              if (isDrag && d >= 2 && !drag.current) select(i)
             }}
           />
         </g>,
@@ -1131,7 +1174,7 @@ export function Scene({
         direction,
         kind !== 'result' && !members ? attrs : {},
         on || movingTogether,
-        lesson ? opacity * clamp((progress - 0.5) * 2, 0, 1) : opacity,
+        lesson ? opacity * clamp((progress - 0.5) * 2, 0, 1) : opacity * clamp(4 * amount - 3, 0, 1),
         members,
         cam.labelOffsets?.[i],
       )
@@ -1174,7 +1217,7 @@ export function Scene({
         ? '#ffd18a'
         : action && left && action.dotWeights[i]
           ? green
-          : lesson && left && i === 2 && !action?.showInput
+          : lesson && !collapse && left && i === 2 && !action?.showInput
             ? green
             : linked(primary)
               ? blue
@@ -1276,11 +1319,11 @@ export function Scene({
         onPointerDownCapture={pauseOrbit}
         onPointerDown={(e) => begin(e, -2)}
         onPointerOut={() => {
-          if (hoveredTarget.current) autoRotate?.pause('hover')
+          if (hoveredTarget.current) autoRotate?.pause()
           hoveredTarget.current = null
         }}
-        onPointerLeave={() => {
-          if (!drag.current) {
+        onPointerLeave={(event) => {
+          if (!drag.current && event.pointerType !== 'touch') {
             select(null)
             setAxis(-1)
           }
@@ -1322,8 +1365,49 @@ export function Scene({
               side={side}
               width={w}
               height={h}
-              opacity={(lesson ? 0.62 : 0.9) * (tracing ? 0.38 : 1) * (1 - 0.6 * reveal)}
+              opacity={
+                (collapse ? 0.73 : lesson ? 0.62 : 0.9) * (tracing ? 0.38 : 1) * (1 - 0.6 * reveal)
+              }
             />
+          )}
+          {path && (
+            <g
+              className="circle-trace"
+              fill="none"
+              stroke={left ? '#91b3ff' : '#78ffdc'}
+              strokeLinejoin="round"
+            >
+              {[160, 40, 16, 6].map((n, i) => (
+                <polyline
+                  key={n}
+                  points={path
+                    .slice(0, n + 1)
+                    .map((v) => point(v).join(','))
+                    .join(' ')}
+                  strokeWidth={[2, 2.4, 3.2, 4][i]}
+                  opacity={[0.65, 0.28, 0.4, 0.7][i]}
+                />
+              ))}
+              {planeOnly && (
+                <>
+                  {line(z, original, white, 2.3)}
+                  <circle
+                    cx={point(original)[0]}
+                    cy={point(original)[1]}
+                    r="11"
+                    fill="#78ffdc"
+                    opacity=".19"
+                  />
+                  <circle
+                    cx={point(original)[0]}
+                    cy={point(original)[1]}
+                    r="4"
+                    fill="white"
+                    strokeWidth="2"
+                  />
+                </>
+              )}
+            </g>
           )}
           {!planeOnly && axes}
           {!planeOnly && marks}

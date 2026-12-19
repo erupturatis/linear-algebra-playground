@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, type Dispatch, type SetStateAction } from 'react'
-import { orbitSpeed, pairedOrbitSpeed } from './projection'
+import { orbitSpeed } from './projection'
 import type { Camera } from './shared'
 
 export type AutoOrbit = {
   held: Set<() => boolean>
   resumeAt: number
-  pause: (reason?: 'hover') => void
+  pause: () => void
 }
 
 export function useAutoOrbit(
@@ -13,25 +13,23 @@ export function useAutoOrbit(
   columns: boolean,
   paused: boolean,
   setCams: Dispatch<SetStateAction<Camera[]>>,
+  recording = false,
 ) {
-  const paired = rows && columns
   const orbit = useMemo<AutoOrbit>(() => {
-    const delay = paired ? 900 : 450
+    const delay = recording ? 0 : 3000
     return {
       held: new Set<() => boolean>(),
       resumeAt: 0,
-      pause(reason) {
-        const wait = reason === 'hover' && !paired ? 0 : delay
-        this.resumeAt = Math.max(this.resumeAt, performance.now() + wait)
+      pause() {
+        this.resumeAt = Math.max(this.resumeAt, performance.now() + delay)
       },
     }
-  }, [paired])
+  }, [recording])
 
   // Both cameras get exactly the same increment, even after a manual drag
   // has put them at different angles.
   useLayoutEffect(() => {
     if (paused || (!rows && !columns)) return
-    const speed = paired ? pairedOrbitSpeed : orbitSpeed
     let frame: number
     let last = performance.now()
     orbit.pause()
@@ -43,15 +41,15 @@ export function useAutoOrbit(
       for (const held of orbit.held) {
         if (held()) return
       }
-      const t = Math.min(1, (now - orbit.resumeAt) / (paired ? 1200 : 350))
-      const step = (dt / 1000) * speed * (paired ? t * t * (3 - 2 * t) : t)
+      const t = recording ? 1 : Math.min(1, (now - orbit.resumeAt) / 2000)
+      const step = (dt / 1000) * orbitSpeed * t * t * (3 - 2 * t)
       setCams((cams) =>
         cams.map((cam, i) => ((i === 0 ? rows : columns) ? { ...cam, angle: cam.angle + step } : cam)),
       )
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [rows, columns, paired, paused, orbit, setCams])
+  }, [rows, columns, recording, paused, orbit, setCams])
 
   return rows || columns ? orbit : undefined
 }

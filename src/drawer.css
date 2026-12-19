@@ -585,7 +585,7 @@
 
 /* Keep the canvas clear until the pointer reaches the top or a control receives focus. */
 @media (hover: hover) {
-  #matrix-playground [data-fullscreen='true'][data-open='false'] .drawer-bar {
+  #matrix-playground [data-open='false'] .drawer-bar {
     opacity: 0;
     transition: opacity 150ms;
     &:hover,
@@ -757,7 +757,6 @@
   }
   .lab-back .work-label,
   .lab-title::before,
-  .lab-credit .credit-home,
   .lab-credit::before,
   .share-view::after {
     display: none;
@@ -1219,4 +1218,58 @@
     translate: 0 8px;
     opacity: 0;
   }
+}
+
+#matrix-playground:has(.controls-drawer) {
+  .lab-credit .credit-home {
+    display: flex;
+    margin-right: 0;
+  }
+  @media (min-width: 940px) and (max-width: 1160px) {
+    .lab-credit a {
+      min-width: 29px;
+      padding: 0 4px;
+    }
+    .drawer-bar .lab-back {
+      padding-inline: 4px;
+      gap: 5px;
+    }
+  }
+  @media (max-width: 459px) {
+    .drawer-actions .drawer-toggle span,
+    .drawer-actions .share-view span {
+      display: none;
+    }
+    .drawer-bar .lab-back .lab-title {
+      font-size: 13px;
+    }
+    @media (max-width: 389px) {
+      .drawer-bar .lab-back .lab-title {
+        display: none;
+      }
+    }
+    [data-fullscreen='true'] .drawer-bar .lab-back .lab-title {
+      display: none;
+    }
+    .lab-credit a {
+      min-width: 34px;
+    }
+    .drawer-bar .lab-back {
+      min-width: 30px;
+      justify-content: center;
+    }
+    .drawer-bar .lab-credit::before,
+    .drawer-bar .lab-credit::after {
+      margin-inline: 1px;
+    }
+  }
+}
+
+#matrix-playground .examples-heading {
+  grid-column: 1 / -1;
+  padding: 8px 10px 4px;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }

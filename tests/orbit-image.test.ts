@@ -1,7 +1,8 @@
+import { examples } from '../src/presets.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dot, norm, spaces, sub, unit } from '../src/math.ts'
-import { cycle, orbitFrame, orbitImage } from '../recording/orbit-image.ts'
+import { product, dot, norm, spaces, sub, unit } from '../src/math.ts'
+import { cycle, circleTrace, orbitImage, motionAt } from '../src/motions.ts'
 
 test('the drawn circle loses one dimension inside a fixed plane and reopens', () => {
   const normal = unit([1, 1, -1])
@@ -21,24 +22,18 @@ test('the drawn circle loses one dimension inside a fixed plane and reopens', ()
   }
 })
 
-test('camera, point and opacity match across the loop, and the trail meets the pen', () => {
-  for (const [width, height] of [
-    [720, 695],
-    [432, 743],
-    [960, 540],
-  ]) {
-    const start = orbitFrame(0, width, height)
-    const end = orbitFrame(cycle, width, height)
-    assert.ok(norm(sub(start.ink.tip, end.ink.tip)) < 1e-10)
-    assert.equal(start.ink.alpha, 0)
-    assert.equal(end.ink.alpha, 0)
-    for (const k of ['angle', 'tilt'] as const) {
-      assert.ok(Math.abs(orbitImage(0)[k] - orbitImage(cycle)[k]) < 1e-10)
-    }
-    for (let i = 0; i < cycle * 10; i++) {
-      const { ink } = orbitFrame(i / 10, width, height)
-      assert.deepEqual(ink.tip, ink.strokes[0].points[0])
-      assert.ok(ink.strokes[0].points.every(([x, y]) => x > 0 && x < width && y > 0 && y < height))
+test('the trace starts at the input, follows Ax and closes across the loop', () => {
+  for (const k of ['angle', 'tilt'] as const) {
+    assert.ok(Math.abs(orbitImage(0)[k] - orbitImage(cycle)[k]) < 1e-10)
+  }
+  for (const name of ['orbit-image', 'circle', 'dots', 'shear'] as const) {
+    for (let i = 0; i < 90; i++) {
+      const frame = motionAt(name, i / 10)
+      const a = frame.a ?? examples.find((e) => e.name === frame.example)!.a
+      const [xs, ys] = circleTrace(a, frame.x!)
+      assert.deepEqual(xs[0], frame.x)
+      assert.ok(norm(sub(ys[0], ys.at(-1)!)) < 1e-10)
+      xs.forEach((v, j) => assert.deepEqual(ys[j], product(a, v)))
     }
   }
 })

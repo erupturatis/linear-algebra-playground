@@ -3,7 +3,8 @@ import type { Camera } from './shared'
 import type { Plot } from './playback'
 import type { Matrix, Vec } from './math'
 
-type SceneState = {
+export type SceneState = {
+  trace?: boolean
   followVectors?: boolean
   a: Matrix
   x: Vec
@@ -23,9 +24,16 @@ const prefix = '#v1='
 export function shareHash(state: SceneState) {
   const { a, x, example, multiply, layers, fixedRange, plot, swapped, ratio, cams } = state
   const mode = !multiply ? 'matrix' : layers.projection ? 'projection' : layers.basis ? 'basis' : 'dots'
-  const cameras = cams.map(({ angle, tilt, zoom, planeOnly }) => [angle, tilt, zoom, !!planeOnly])
+  const cameras = cams.map(({ angle, tilt, zoom, planeOnly, sceneScale }) => [
+    angle,
+    tilt,
+    zoom,
+    !!planeOnly,
+    ...(sceneScale && sceneScale !== 1 ? [sceneScale] : []),
+  ])
   const data = [a, x, mode, fixedRange, plot, swapped, ratio, cameras, example?.name ?? null]
-  if (state.followVectors) data.push(true)
+  if (state.trace) data.push(!!state.followVectors, true)
+  else if (state.followVectors) data.push(true)
   return prefix + btoa(JSON.stringify(data)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
@@ -37,7 +45,7 @@ const vector = (v: unknown): v is Vec =>
 function validCamera(c: unknown) {
   return (
     Array.isArray(c) &&
-    c.length === 4 &&
+    (c.length === 4 || (c.length === 5 && within(c[4], 0.1, 3))) &&
     within(c[0], -1e9, 1e9) &&
     within(c[1], -1.56, 1.56) &&
     within(c[2], 0.02, 50) &&
@@ -49,11 +57,19 @@ export function readShare(hash: string): SceneState | null {
   if (!hash.startsWith(prefix) || hash.length > 2048) return null
   try {
     const data = JSON.parse(atob(hash.slice(prefix.length).replaceAll('-', '+').replaceAll('_', '/')))
-    if (!Array.isArray(data) || (data.length !== 9 && !(data.length === 10 && data[9] === true)))
+    if (
+      !Array.isArray(data) ||
+      !(
+        data.length === 9 ||
+        (data.length === 10 && data[9] === true) ||
+        (data.length === 11 && typeof data[9] === 'boolean' && data[10] === true)
+      )
+    )
       return null
     const [a, x, mode, fixedRange, plot, swapped, ratio, cameras, name] = data
     if (
       !vector(x) ||
+      (data[10] && x.length !== 2) ||
       !Array.isArray(a) ||
       a.length < 1 ||
       a.length > 3 ||
@@ -72,6 +88,7 @@ export function readShare(hash: string): SceneState | null {
       examples.find((e) => e.name === name && JSON.stringify(e.a) === JSON.stringify(a)) ?? null
     if (mode === 'projection' && example?.layer !== 'projection') return null
     return {
+      ...(data[10] ? { trace: true } : {}),
       ...(data[9] ? { followVectors: true } : {}),
       a,
       x,
@@ -86,7 +103,13 @@ export function readShare(hash: string): SceneState | null {
       plot,
       swapped,
       ratio,
-      cams: cameras.map(([angle, tilt, zoom, planeOnly]) => ({ angle, tilt, zoom, planeOnly })),
+      cams: cameras.map(([angle, tilt, zoom, planeOnly, sceneScale]) => ({
+        angle,
+        tilt,
+        zoom,
+        planeOnly,
+        ...(sceneScale ? { sceneScale } : {}),
+      })),
     }
   } catch {
     return null

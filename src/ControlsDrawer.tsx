@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, Check, Github, Share, Youtube, ChevronDown, Maximize, Minimize } from 'lucide-react'
+import {
+  ArrowLeft,
+  House,
+  Check,
+  Github,
+  Share,
+  Youtube,
+  ChevronDown,
+  Maximize,
+  Minimize,
+} from 'lucide-react'
 import './drawer.css'
 
 export type Credit = {
   name: string
-  shortName: string
-  avatar: string
+  shortName?: string
+  avatar?: string
   home: string
   links: readonly { platform: 'X' | 'YouTube' | 'GitHub'; label: string; href: string }[]
 }
@@ -13,9 +23,13 @@ export type Credit = {
 function Byline({ credit }: { credit: Credit }) {
   return (
     <nav className="lab-credit" aria-label={'More from ' + credit.name}>
-      <a href={credit.home} className="credit-home" title={credit.name} aria-label={credit.name}>
-        <img width="24" height="24" src={credit.avatar} alt="" />
-        <span>{credit.shortName}</span>
+      <a
+        href={credit.home}
+        className="credit-home"
+        title={credit.name + '’s website'}
+        aria-label={credit.name + '’s website'}
+      >
+        <House size={16} aria-hidden="true" />
       </a>
       {credit.links.map(({ platform, label, href }) => (
         <a
@@ -79,7 +93,19 @@ function ShareView({ getHash }: { getHash: () => string }) {
       <div className="share-manual" ref={manual} popover="auto">
         <label>
           Copy this view’s link
-          <input readOnly onFocus={(e) => e.currentTarget.select()} />
+          <input
+            readOnly
+            onCopy={(event) => {
+              const field = event.currentTarget
+              if (
+                event.isTrusted &&
+                field.selectionStart === 0 &&
+                field.selectionEnd === field.value.length
+              )
+                document.dispatchEvent(new Event('playground:copy'))
+            }}
+            onFocus={(e) => e.currentTarget.select()}
+          />
         </label>
       </div>
     </>
@@ -89,19 +115,29 @@ function ShareView({ getHash }: { getHash: () => string }) {
 type DrawerProps = {
   credit?: Credit
   backHref?: string
-  children: ReactNode
+  children?: ReactNode
+  fullscreen: boolean
+  setFullscreen: (on: boolean) => void
   getHash: () => string
   open: boolean
   setOpen: (open: boolean) => void
 }
 
-export function PlaygroundDock({ backHref, credit, children, open, setOpen, getHash }: DrawerProps) {
-  const [fullscreen, setFullscreen] = useState(false)
+export function PlaygroundDock({
+  backHref,
+  credit,
+  children,
+  open,
+  setOpen,
+  getHash,
+  fullscreen,
+  setFullscreen,
+}: DrawerProps) {
   // In touch fullscreen, a tap reveals the controls briefly without
   // leaving an overlay over a rotating diagram.
   const [touchControls, setTouchControls] = useState(true)
   useEffect(() => {
-    if (!fullscreen || open || !matchMedia('(hover: none)').matches) return
+    if (open || !matchMedia('(hover: none)').matches) return
     let timeout: number
     function reveal() {
       setTouchControls(true)
@@ -136,7 +172,7 @@ export function PlaygroundDock({ backHref, credit, children, open, setOpen, getH
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        event.target instanceof HTMLInputElement
+        (event.target instanceof HTMLInputElement && event.target.type !== 'range')
       )
         return
       setOpen(!open)
@@ -176,10 +212,10 @@ export function PlaygroundDock({ backHref, credit, children, open, setOpen, getH
               <span className="lab-title">Linear algebra</span>
             </a>
           )}
-          {open && !fullscreen && credit && <Byline credit={credit} />}
+          {open && credit && <Byline credit={credit} />}
         </div>
         <div className="drawer-actions">
-          {open && !fullscreen && location.protocol !== 'file:' && <ShareView getHash={getHash} />}
+          {open && location.protocol !== 'file:' && <ShareView getHash={getHash} />}
           <button
             ref={toggle}
             className="drawer-toggle"

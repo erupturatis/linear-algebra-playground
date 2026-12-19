@@ -2,14 +2,13 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Pause, Play, RotateCcw, X } from 'lucide-react'
 import { Scene } from './Scene'
 import { MathText } from './shared'
-import {
-  actionAt,
-  actionDuration,
-  rowSpanAt,
-  duration as openingDuration,
-  rowRange,
-  outputRange,
-} from './rowSpan'
+import { rowRange, outputRange } from './rowSpan'
+import { durations, lessonAt, lessonHash, titles, type Lesson } from './lessons'
+import { circleTrace, referencePlane } from './motions'
+import { product, spaces, transpose } from './math'
+import type { SceneState } from './share'
+import { PlaygroundDock } from './ControlsDrawer'
+import type { ComponentProps } from 'react'
 import './lesson.css'
 
 const noop = () => {}
@@ -35,32 +34,102 @@ const idle = {
   setCam: noop,
 }
 
+function MotionPlots({
+  state,
+  reference,
+  time,
+  construction,
+}: {
+  construction: ReturnType<typeof lessonAt>['construction']
+  state: SceneState
+  reference: boolean
+  time: number
+}) {
+  const { a, x, plot, layers, cams, fixedRange } = state
+  const b = product(a, x)
+  const paths = state.trace
+    ? circleTrace(a, x, reference ? Math.min(1, time / 3, (12 - time) / 1.6) : 1)
+    : null
+  // In the collapse lesson the blue surface is a fixed reference, even at rank one.
+  const sides = spaces(reference ? transpose(referencePlane) : a).sides
+  return (
+    <div className="motion-plots" data-paired={plot === 'Both'}>
+      {[0, 1].map((side) => {
+        if (side === 0 ? plot === 'Columns' : plot === 'Rows') return null
+        const { basis, complement } = sides[side]
+        return (
+          <div className="motion-pane" key={side}>
+            <Scene
+              {...idle}
+              construction={construction}
+              side={side}
+              x={x}
+              b={b}
+              vectors={side ? transpose(a) : a}
+              basis={basis}
+              complement={complement}
+              visible={[!!basis.length, !!complement.length]}
+              fixedRange={fixedRange}
+              cam={{ ...cams[side], planeOnly: reference }}
+              multiply={state.multiply}
+              projection={layers.projection}
+              projector={layers.projection}
+              dots={layers.dots}
+              mapping={layers.basis}
+              path={paths?.[side]}
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function RowSpanLesson({
   close,
   explore,
   autoplay,
-  full,
+  mode,
+  initialTime = 0,
+  dock,
+  interact,
 }: {
   close: () => void
-  explore: (time: number) => void
-  full: boolean
+  explore: (state: SceneState) => void
+  mode: Lesson
   autoplay: boolean
+  initialTime?: number
+  dock: Omit<ComponentProps<typeof PlaygroundDock>, 'children' | 'getHash'>
+  interact: () => void
 }) {
-  const [time, setTime] = useState(0)
+  const [time, setTime] = useState(initialTime)
   const [playing, setPlaying] = useState(autoplay)
-  const [clean, setClean] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
-  const start = useRef(0)
-  const duration = full ? actionDuration : openingDuration
+  const start = useRef(initialTime)
+  const full = mode === 'matrix-action'
+  const collapse = mode === 'row-collapse'
+  const duration = durations[mode]
   const done = time >= duration
-  const action = full ? actionAt(time) : null
-  const scene = action ?? rowSpanAt(time)
+  const { state, scene, action, construction } = lessonAt(mode, time)
   const split = action?.split ?? 0
   function toggle() {
+    interact()
     start.current = done ? 0 : time
     if (done) setTime(0)
     setPlaying(!playing)
   }
+  useEffect(() => {
+    function exit(e: KeyboardEvent) {
+      if (
+        e.key === 'Escape' &&
+        !dock.fullscreen &&
+        !document.querySelector('.share-manual:popover-open')
+      )
+        close()
+    }
+    window.addEventListener('keydown', exit)
+    return () => window.removeEventListener('keydown', exit)
+  }, [close, dock.fullscreen])
   useEffect(() => {
     stage.current?.focus({ preventScroll: true })
   }, [])
@@ -79,20 +148,16 @@ export function RowSpanLesson({
   }, [playing])
   return (
     <main id="matrix-playground">
+      <PlaygroundDock {...dock} getHash={() => lessonHash(mode, time)} />
       <div
         className="row-lesson"
         ref={stage}
         tabIndex={-1}
-        aria-label={full ? 'Rows to columns' : 'Building the row space'}
+        aria-label={titles[mode]}
         style={{ '--split': split } as CSSProperties}
         data-playing={playing}
-        data-clean={clean}
+        data-clean={!dock.open}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') close()
-          if (e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
-            stage.current?.focus({ preventScroll: true })
-            setClean(!clean)
-          }
           if (e.code === 'Space' && e.target === e.currentTarget) {
             e.preventDefault()
             toggle()
@@ -101,38 +166,49 @@ export function RowSpanLesson({
       >
         <div
           className="lesson-plot"
-          style={full ? undefined : { bottom: 0 }}
+
           onClick={() => {
-            setClean(false)
+            dock.setOpen(true)
             toggle()
           }}
         >
-          <div className="lesson-rows">
-            <Scene
-              {...idle}
-              side={0}
-              followVectors={!full}
-              x={action?.x ?? []}
-              b={action?.b ?? []}
-              multiply={!!action?.showInput}
-              dots={action?.dotWeights.some((x) => x > 0) ?? false}
-              lesson={scene}
-              vectors={scene.vectors}
-              basis={scene.basis}
-              complement={scene.complement}
-              cam={{
-                ...scene.camera,
-                sceneScale: 1 + 0.08 * split,
-                labelOffsets: {
-                  0: full ? [0.92, -0.9] : [-1.12, 0.48],
-                  1: full ? [-1.28, -0.05] : [0.88, -1.02],
-                  2: full ? [1.19, -0.18] : [-1, -0.95],
-                },
-              }}
-              fixedRange={rowRange}
-              visible={[scene.rank > 0, !!action?.nullSize && scene.rank === 2]}
+          {!scene ? (
+            <MotionPlots
+              construction={construction}
+              state={state}
+              reference={mode === 'orbit-image'}
+              time={time}
             />
-          </div>
+          ) : (
+            <div className="lesson-rows">
+              <Scene
+                {...idle}
+                side={0}
+                followVectors={!full}
+                x={action?.x ?? []}
+                b={action?.b ?? []}
+                multiply={!!action?.showInput}
+                dots={action?.dotWeights.some((x) => x > 0) ?? false}
+                lesson={scene}
+                vectors={scene.vectors}
+                basis={scene.basis}
+                complement={scene.complement}
+                cam={{
+                  ...scene.camera,
+                  sceneScale: state.cams[0].sceneScale,
+                  labelOffsets: collapse
+                    ? { 0: [-1.12, 0.48], 1: [0.85, -1.02], 2: [-0.85, -0.83] }
+                    : {
+                        0: full ? [0.92, -0.9] : [-1.12, 0.48],
+                        1: full ? [-1.28, -0.05] : [0.88, -1.02],
+                        2: full ? [1.19, -0.18] : [-1, -0.95],
+                      },
+                }}
+                fixedRange={rowRange}
+                visible={[scene.rank > 0, !!action?.nullSize && scene.rank === 2]}
+              />
+            </div>
+          )}
           {action && split > 0 && (
             <div className="lesson-columns">
               <Scene
@@ -142,7 +218,7 @@ export function RowSpanLesson({
                 vectors={action.columns}
                 basis={action.columnSpace.basis}
                 complement={action.columnSpace.complement}
-                cam={{ ...action.columnCamera, sceneScale: 1 + 0.08 * split }}
+                cam={state.cams[1]}
                 fixedRange={outputRange}
                 visible={[true, false]}
                 x={action.x}
@@ -165,6 +241,9 @@ export function RowSpanLesson({
             )}
           </div>
         )}
+        {mode === 'orbit-image' && dock.open && (
+          <div className="reference-caption">Blue grid · fixed reference plane</div>
+        )}
         <div className="lesson-ui" role="group" aria-label="Animation controls">
           <button aria-label="Close animation" onClick={close}>
             <X />
@@ -180,11 +259,12 @@ export function RowSpanLesson({
             step="any"
             value={time}
             onChange={(e) => {
+              if (e.nativeEvent.isTrusted) interact()
               setPlaying(false)
               setTime(e.currentTarget.valueAsNumber)
             }}
           />
-          <button className="explore" onClick={() => explore(time)}>
+          <button className="explore" onClick={() => explore(state)}>
             Explore matrix <ArrowRight />
           </button>
         </div>

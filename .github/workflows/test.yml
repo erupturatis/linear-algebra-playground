@@ -16,3 +16,15 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Check standalone rotation and linked plots in Chrome
+        timeout-minutes: 4
+        run: |
+          python3 -m http.server 5173 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 5 --retry-connrefused --silent --show-error http://127.0.0.1:5173/ -o /dev/null
+          status=0
+          for suite in orbit linked-plots handles; do
+            node "tests/$suite-browser.mjs" || { echo "::error::$suite browser check failed"; status=1; }
+          done
+          exit "$status"

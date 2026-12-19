@@ -21,6 +21,8 @@ try {
         },
       },
     })
+    window.layoutErrors = []
+    window.addEventListener('error', (e) => window.layoutErrors.push(e.message))
     window.metrics = []
     for (const event of ['playground:interact', 'playground:copy'])
       document.addEventListener(event, () => window.metrics.push(event))
@@ -84,7 +86,7 @@ try {
         const nav = document.querySelector('.lab-navigation').getBoundingClientRect()
         const tools = document.querySelector('.toolbar').getBoundingClientRect()
         const actions = document.querySelector('.drawer-actions').getBoundingClientRect()
-        if (document.querySelector('.credit-home').offsetWidth) problems.push('visible desktop byline')
+        if (!document.querySelector('.credit-home').offsetWidth) problems.push('missing website link')
         if (tools.left - nav.right < 8 || actions.left - tools.right < 8)
           problems.push('insufficient spacing between controls')
         if (Math.abs(tools.left + tools.width / 2 - innerWidth / 2) > 1)
@@ -171,6 +173,18 @@ try {
     await page.mouse.down()
     await page.mouse.move(x + width / 2 + dx, y + height / 2 + dy, { steps: 5 })
     await page.mouse.up()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('svg.plot')].every((plot) => {
+        const origin = plot.querySelector('circle[fill="#e6ecff"][r="3"]')
+        const box = plot.getBoundingClientRect()
+        return (
+          origin &&
+          Math.abs(2 * origin.cx.baseVal.value - box.width) < 1 &&
+          Math.abs(2 * origin.cy.baseVal.value - box.height) < 1
+        )
+      }),
+    )
+    assert.deepEqual(await page.evaluate(() => window.layoutErrors), [])
   }
   await dragDivider(540, 0)
   assert.ok((await divider.getAttribute('aria-valuenow')) > 70)
@@ -256,6 +270,9 @@ try {
   await button('Enter fullscreen').click()
   await page.locator('[data-fullscreen=true] .drawer-bar').waitFor()
   assert.equal(await page.locator('.lab-credit').count(), 0)
+  await page.keyboard.press('c')
+  assert.equal(await page.locator('.lab-credit a').count(), 4)
+  await button('Share').waitFor()
   await button('Exit fullscreen').click()
   const phone = await browser.newPage({
     viewport: { width: 390, height: 844 },

@@ -36,7 +36,33 @@ export function rowSpanAt(t: number) {
     camera: { angle: Math.PI / 4, tilt: Math.atan(1 / Math.sqrt(2)), zoom: 1.17 },
   }
 }
-export type RowSpanFrame = ReturnType<typeof rowSpanAt>
+export type RowSpanFrame = ReturnType<typeof rowSpanAt | typeof collapseAt>
+
+// Keep the first row fixed. The other tips move in parallel, losing
+// their shared perpendicular component together and landing on opposite rays.
+export const rowsReady = 3.3
+export const collapseDuration = 6.5
+export function collapseAt(t: number) {
+  const lengths = [ease(t, -0.12, 1.2), ease(t, 1, 2.36), ease(t, 2.14, rowsReady)]
+  // Anchor the orbit and collapse to the completed plane so the reveal can be retimed independently.
+  const elapsed = t - rowsReady
+  // Smoothstep in the remaining distance keeps the tips moving until contact.
+  const remaining = Math.max(0, Math.min(1, (2.43 - elapsed) / 2.1))
+  const height = remaining * remaining * (3 - 2 * remaining)
+  const first = [-3, 0, 1.5]
+  const lift = scale([-0.5, 3, -1], height)
+  const second = add(scale(first, -0.5), lift)
+  const frame = frameGeometry([first, second, add(first, second)], lengths)
+  return {
+    ...frame,
+    contact: 1 - ease(height, 0, 0.1),
+    line: lengths[0],
+    plane: frame.rank === 2 ? height * lengths[1] : 0,
+    guides: 0,
+    guideOpacity: 0,
+    camera: { angle: 0.9035 - 0.115 * elapsed, tilt: 0.6, zoom: 1.14 },
+  }
+}
 
 export function actionIntroAt(t: number) {
   const lengths = [ease(t, 0.18, 1.43), ease(t, 2.67, 3.97), ease(t, 6.11, 7.23)]

@@ -3,7 +3,7 @@ import { add, dot, eye, norm, scale, screenSnap, sub, unit } from '../src/math.t
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { orbits, planeDuration, planeFrame } from '../recording/plane.ts'
-import { homeView, orbitSpeed, projection3D } from '../src/projection.ts'
+import { homeView, orbitSpeed, degreesPerSecond, projection3D } from '../src/projection.ts'
 import { fps } from '../recording/timeline.ts'
 
 test('plane studies share the native camera scale and change azimuth uniformly', () => {
@@ -87,8 +87,10 @@ test('the perspective grid stays attached to the axes and switches sides as it t
   for (const take of ['plane-contrast', 'plane-perspective', 'plane-high'] as const) {
     const crossings: number[] = []
     let last = depthGeometry(take, 0).axes[0].behind
+    // Exercise both changes of side even at the slower ambient orbit speed.
+    const seconds = take === 'plane-high' ? 360 / degreesPerSecond : planeDuration
     for (let i = 0; i < planeDuration * fps; i++) {
-      const t = i / fps
+      const t = (i * seconds) / (planeDuration * fps)
       if (take !== 'plane-high')
         assert.equal(planeFrame(take, t).cameras![1].angle, planeFrame('plane-b', t).cameras![1].angle)
       const { axes, grid, corners, floor } = depthGeometry(take, t)

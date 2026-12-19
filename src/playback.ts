@@ -7,6 +7,7 @@ export type Plot = 'Both' | 'Rows' | 'Columns'
 // A complete frame can be requested directly without replaying prior gestures.
 export type PlaygroundFrame = {
   example: string
+  trace?: boolean
   a?: Matrix
   x?: Vec
   mode?: 'matrix' | 'dots' | 'basis' | 'projection'

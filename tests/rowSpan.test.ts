@@ -2,6 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { add, cameraAxes, chain, transpose, dot, norm, scale, sub, unit } from '../src/math.ts'
 import {
+  collapseAt,
+  collapseDuration,
+  rowsReady,
   actionAt,
   actionDuration,
   actionIntroAt,
@@ -13,6 +16,36 @@ import {
   rowRange,
 } from '../src/rowSpan.ts'
 import { spanPatch, coveredFraction, projection3D } from '../src/projection.ts'
+
+test('the two tips collapse together onto opposite rays without leaving the plane', () => {
+  const ranks: number[] = []
+  const {
+    vectors: [first],
+    complement: [normal],
+  } = collapseAt(rowsReady)
+  let previousHeight = Infinity
+  for (let frame = 0; frame <= collapseDuration * 60; frame++) {
+    const t = frame / 60
+    const { rank, vectors, lengths, plane } = collapseAt(t)
+    if (ranks.at(-1) !== rank) ranks.push(rank)
+    for (const v of vectors) assert.ok(Math.abs(dot(v, normal)) < 1e-10)
+    if (lengths[2] > 0) assert.equal(lengths[0], 1)
+    if (t < rowsReady) continue
+    const [a, b, c] = vectors
+    assert.deepEqual(a, first)
+    assert.deepEqual(c, add(a, b))
+    assert.ok(plane <= previousHeight)
+    previousHeight = plane
+    assert.equal(rank, plane > 0 ? 2 : 1)
+    const patch = spanPatch(vectors, rank)!
+    const height = norm(sub(patch.corners[0], patch.corners.at(-1)!))
+    if (rank === 2) assert.ok(Math.abs(height - 2 * norm(sub(c, scale(a, 0.5)))) < 1e-9)
+  }
+  assert.deepEqual(ranks, [1, 2, 1])
+  const [, second, third] = collapseAt(collapseDuration).vectors
+  assert.equal(norm(sub(second, scale(first, -0.5))), 0)
+  assert.equal(norm(sub(third, scale(first, 0.5))), 0)
+})
 
 test('the third row is the sum of the first two without changing the span', () => {
   assert.deepEqual(rows[2], add(rows[0], rows[1]))
