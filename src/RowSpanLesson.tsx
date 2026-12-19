@@ -70,7 +70,7 @@ function MotionPlots({
               complement={complement}
               visible={[!!basis.length, !!complement.length]}
               fixedRange={fixedRange}
-              cam={{ ...cams[side], planeOnly: reference }}
+              cam={{ ...cams[side], ...construction?.cameras?.[side], planeOnly: reference }}
               multiply={state.multiply}
               projection={layers.projection}
               projector={layers.projection}

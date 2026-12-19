@@ -19,6 +19,7 @@
     padding: 0;
   }
   & :is(button, select) {
+    touch-action: manipulation;
     cursor: pointer;
   }
   & button {

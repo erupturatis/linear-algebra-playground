@@ -74,6 +74,12 @@ export function lessonAt(id: Lesson, time: number) {
   if (Object.hasOwn(lengths, id)) {
     const construction = id === 'basis' ? basisAt(time) : undefined
     const state = frameState(construction ?? motionAt(id as Motion, time))
+    // The side-view annotation is valid only during the filmed construction.
+    // Keep the camera pose when editing, but let the editor place its own labels.
+    if (construction) {
+      delete state.cams[1].rightAngle
+      delete state.cams[1].labelOffsets
+    }
     return { state, scene: null, action: null, construction }
   }
   const action = id === 'matrix-action' ? actionAt(time) : null

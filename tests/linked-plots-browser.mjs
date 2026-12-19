@@ -65,6 +65,8 @@ try {
         await send('touchMove', 20)
         await send('touchMove', 50)
         await send('touchEnd')
+        // Wait for the drag to release its handles before starting the next tap.
+        await columns.locator('.handle').first().waitFor({ state: 'detached' })
         assert.ok((await columns.getAttribute('aria-label')).endsWith(expected), text)
       }
     }

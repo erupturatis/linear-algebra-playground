@@ -37,6 +37,14 @@ test('all lessons resume at the same moment and export editable values at full p
   assert.equal(readLesson('#row-span?t=-1')?.time, 0)
   assert.equal(readLesson('#row-span?t=99')?.time, 5)
 })
+test('Explore keeps the basis camera without freezing the lesson annotations', () => {
+  const { state, construction } = lessonAt('basis', 5.5)
+  const camera = construction!.cameras![1]
+  assert.equal(camera.rightAngle, 1)
+  assert.equal(state.cams[1].angle, camera.angle)
+  assert.equal(state.cams[1].rightAngle, undefined)
+  assert.equal(state.cams[1].labelOffsets, undefined)
+})
 test('Explore preserves partial input and row growth, both cameras and rank changes', () => {
   const early = lessonAt('row-span', 0.7).state
   assert.deepEqual(early.a, rowSpanAt(0.7).vectors)
