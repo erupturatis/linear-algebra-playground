@@ -108,9 +108,10 @@ try {
       el.dispatchEvent(new Event('input', { bubbles: true }))
     }, rowsReady)
     await page.locator('.vector-text').nth(2).waitFor()
-    const colors = await page
-      .locator('.arrow polygon')
-      .evaluateAll((tips) => tips.map((tip) => getComputedStyle(tip).fill))
+    // Labels can mount before the first measured layout produces the arrowheads.
+    const tips = page.locator('.arrow polygon')
+    await tips.nth(2).waitFor()
+    const colors = await tips.evaluateAll((nodes) => nodes.map((tip) => getComputedStyle(tip).fill))
     assert.equal(colors.length, 3)
     assert.equal(new Set(colors).size, 1)
     await click('Explore matrix')
