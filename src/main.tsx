@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Panel, Plot, PlaygroundFrame } from './playback'
 import {
@@ -142,15 +142,17 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   }
   useEffect(() => () => window.clearTimeout(leaveTimer.current), [])
   const [overEntry, setOverEntry] = useState(false)
-  const [entryFocused, setEntryFocused] = useState(false)
+  const [editing, setEditing] = useState<Focus | null>(null)
   const [captured, setCaptured] = useState(false)
   const rows3D = !lesson && rotate && plot !== 'Columns' && dimensions[0] === 3
   const columns3D = !lesson && rotate && plot !== 'Rows' && dimensions[1] === 3
-  const paired = rows3D && columns3D
-  const inspectingEntry = paired
-    ? overEntry || entryFocused
-    : overEntry && (rows3D ? hot?.row !== undefined || !!hot?.x : hot?.col !== undefined)
-  const paused = (paired && captured) || (controlsOpen && editorOpen && inspectingEntry)
+  // The local column-drag recording choreographs one continuous camera turn.
+  const filming =
+    import.meta.env.DEV &&
+    (window as Window & { playgroundRecorder?: { continuousOrbit?: boolean } }).playgroundRecorder
+      ?.continuousOrbit
+  const editingEntry = controlsOpen && editorOpen ? editing : null
+  const paused = !filming && (captured || !!editingEntry || (controlsOpen && editorOpen && overEntry))
   const orbit = useAutoOrbit(rows3D, columns3D, paused, setCams)
   const [version, setVersion] = useState(0)
   const [replay, setReplay] = useState(0)
@@ -173,9 +175,10 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const cols = transpose(a),
     b = product(a, x)
   // A transient interaction takes visual priority over a pinned comparison.
-  const focus = hot ?? fixed ?? {}
+  const focus = editingEntry ?? hot ?? fixed ?? {}
   const resetFocus = () => {
     setFixed(null)
+    setEditing(null)
     hover(null)
   }
   const pin = (f: Focus | null) => {
@@ -245,6 +248,37 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   }
   const sceneA = preview?.a ?? a
   const sceneX = preview?.x ?? x
+  // Remounting a plot, or a zero coefficient becoming nonzero, must join
+  // the existing addition instead of starting an independent animation.
+  const additionStart = useRef<number | null>(null)
+  const steps = mapping ? sceneX.map(Boolean).join() : ''
+  function additionAnimations() {
+    return (
+      split.current
+        ?.getAnimations({ subtree: true })
+        .filter(
+          (animation) =>
+            animation instanceof CSSAnimation &&
+            ['matrix-add', 'matrix-sum'].includes(animation.animationName),
+        ) ?? []
+    )
+  }
+  function finishAddition() {
+    if (additionStart.current === null) return
+    for (const animation of additionAnimations()) animation.finish()
+    additionStart.current = null
+  }
+  useLayoutEffect(() => {
+    const now = document.timeline.currentTime
+    additionStart.current = mapping && motionEnabled && typeof now === 'number' ? now : null
+  }, [mapping, motionEnabled, replay, version, m, n])
+  useLayoutEffect(() => {
+    if (!mapping || !motionEnabled) return
+    for (const animation of additionAnimations()) {
+      if (additionStart.current === null) animation.finish()
+      else animation.startTime = additionStart.current
+    }
+  }, [mapping, replay, version, m, n, steps, plot, lesson, motionEnabled])
   const geometry = preview ? spaces(sceneA) : { sides, rank }
   function snapshot() {
     return {
@@ -488,7 +522,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     )
   }
   const focused = focus.row !== undefined || focus.rows?.length || focus.col !== undefined || focus.x
-  const link = { focus, setHover: hover, pin, fixed }
+  const link = { focus, setHover: hover, setEditing, pin, fixed }
   return (
     <main
       id="matrix-playground"
@@ -499,8 +533,12 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
         setShowHint(false)
         history.begin()
         if (preview) finishTransition()
+        if ((event.target as Element).closest('.plot,.equation')) finishAddition()
       }}
-      onFocusCapture={() => history.begin()}
+      onFocusCapture={(event) => {
+        history.begin()
+        if (event.target instanceof HTMLInputElement) finishAddition()
+      }}
       onKeyDownCapture={(e) => {
         if (preview) finishTransition()
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') history.begin()
@@ -725,10 +763,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
           </div>
           <div
             className="equation"
-            onFocusCapture={(e) => setEntryFocused(e.target instanceof HTMLInputElement)}
-            onBlurCapture={() => setEntryFocused(false)}
             onPointerOver={(e) => {
-              if ((motionEnabled || paired) && e.pointerType !== 'touch')
+              if (e.pointerType !== 'touch')
                 setOverEntry(!!(e.target as Element).closest('input,button'))
             }}
             onPointerLeave={() => setOverEntry(false)}
@@ -848,7 +884,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 key={[m, n, version].join('/')}
                 {...{
                   side: i,
-                  autoRotate: orbit[i],
+                  autoRotate: filming && ambient !== 3 ? undefined : orbit,
                   interact,
                   fixedRange: preview?.range ?? fixedRange,
                   presenting: !controlsOpen,

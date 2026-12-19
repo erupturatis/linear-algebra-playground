@@ -35,6 +35,9 @@ export async function columnDrag(page) {
   const origin = new Date('2026-01-01T00:00:00Z')
   await page.clock.install({ time: origin })
   await page.clock.pauseAt(new Date(+origin + 1000))
+  await page.evaluate(() => {
+    window.playgroundRecorder = { continuousOrbit: true }
+  })
   await button('Auto rotate').dispatchEvent('click')
   await page.keyboard.press('Escape')
   await button('Enter fullscreen').dispatchEvent('click')

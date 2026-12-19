@@ -53,5 +53,5 @@ export function useAutoOrbit(
     return () => cancelAnimationFrame(frame)
   }, [rows, columns, paired, paused, orbit, setCams])
 
-  return [rows ? orbit : undefined, columns ? orbit : undefined]
+  return rows || columns ? orbit : undefined
 }

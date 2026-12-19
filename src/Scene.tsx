@@ -121,6 +121,7 @@ export function Scene({
 }: Props) {
   const action = lesson && 'showInput' in lesson ? lesson : undefined
   const scene = useRef<SVGSVGElement>(null)
+  const [touch] = useState(() => matchMedia('(pointer: coarse)').matches)
   const [size, resize] = useState([0, 0])
   const drag = useRef<Drag | null>(null)
   const [selected, select] = useState<number | null>(null)
@@ -142,7 +143,7 @@ export function Scene({
   }, [])
   // Keep the hover local. The shared highlight can also come from the other plot.
   const hoveredTarget = useRef<Element | null>(null)
-  const spinning = !!autoRotate
+  const spinning = !!autoRotate && vectors[0].length === 3
   const pauseOrbit = () => autoRotate?.pause()
   useLayoutEffect(() => {
     if (!autoRotate) return
@@ -220,9 +221,13 @@ export function Scene({
   const target = (i: number): Focus => (i === -1 ? { x: true } : !left ? { col: i } : { row: i })
   const linked = (i: number) =>
     !!focus.changed?.includes(i) && (left ? focus.col !== undefined : focus.row !== undefined)
-  const picked = (i: number) =>
-    i === -1 ? !!focus.x : !left ? focus.col === i : focus.row === i || !!focus.rows?.includes(i)
-  const rowFocus = focus.row !== undefined || !!focus.rows?.length
+  const tracedRows = focus.rows ?? (focus.row !== undefined ? [focus.row] : [])
+  const rowFocus = tracedRows.length > 0
+  const inputStep = (i: number) => focus.col === i || !!(focus.x && focus.changed?.includes(i))
+  const picked = (i: number) => (i === -1 ? !!focus.x : left ? tracedRows.includes(i) : inputStep(i))
+  // When a single output changes, show exactly which coordinate moved.
+  const measures = multiply && !rowFocus && focus.outputs?.length === 1 ? focus.outputs : tracedRows
+  const matchedAxis = (i: number) => (left ? inputStep(i) : measures.includes(i))
   const tracing = rowFocus || focus.col !== undefined || !!focus.x
   const hasSelection = tracing && !(focus.x && !rowFocus && focus.col === undefined)
   function begin(e: ReactPointer, i: number, lock = -1) {
@@ -259,7 +264,7 @@ export function Scene({
     if (!g) {
       // Only a pointer moving onto a target should stop the camera. A vector
       // rotating past a stationary pointer on the background should not catch it.
-      if (spinning && e.pointerType !== 'touch') {
+      if (autoRotate && e.pointerType !== 'touch') {
         hoveredTarget.current = e.target === e.currentTarget ? null : (e.target as Element)
       }
       if (orbit && selected !== null) {
@@ -326,9 +331,12 @@ export function Scene({
     const value = preview ? next : hit.value
     change(i, value)
     const changed = changedCoordinates(g.original, value)
-    const outputChanged =
-      i === -1 || (left ? dot(sub(value, g.original), x) !== 0 : x[i] !== 0 && changed.length > 0)
-    hover({ ...target(i), changed, outputChanged })
+    const difference = sub(value, g.original)
+    let outputs: number[]
+    if (i === -1) outputs = list.flatMap((row, k) => (dot(row, difference) !== 0 ? [k] : []))
+    else if (left) outputs = dot(difference, x) !== 0 ? [i] : []
+    else outputs = x[i] !== 0 ? changed : []
+    hover({ ...target(i), changed, outputs })
   }
   function end(e: ReactPointer) {
     if (!e.isPrimary) return
@@ -437,6 +445,7 @@ export function Scene({
     })
   }
   function label(
+    key: string,
     p: Vec,
     text: string,
     color: string,
@@ -454,11 +463,12 @@ export function Scene({
     if (!offset) {
       const inset = fontSize * 0.65
       const angles = [0, 0.88, -0.88, 1.57, -1.57, 2.4, -2.4]
-      const key = text + '/' + labels.length
       const previousAngle = orbit && w > 1 && h > 1 ? lastDirections.current.get(key) : undefined
       if (previousAngle !== undefined && previousAngle !== 0) angles.unshift(previousAngle)
+      // Touch browsers may redirect a tap to a nearby transparent grab handle.
+      const touchLabel = touch && !lesson && (!!members || 'onPointerDown' in events)
       let best = Infinity
-      outer: for (const radius of [25, 37, 50, 64]) {
+      outer: for (const radius of touchLabel ? [38, 50, 64] : [25, 37, 50, 64]) {
         for (const angle of angles) {
           const normal = add(scale(v, Math.cos(angle)), scale(perp(v), Math.sin(angle)))
           const candidate = add(
@@ -470,6 +480,7 @@ export function Scene({
           // Prefer a small displacement to overlapping a label or an arrow tip.
           let penalty = Math.hypot(candidate[0] - px, candidate[1] - py)
           for (const [tx, ty, tw] of reserved) {
+            if (touchLabel && tw === 6) penalty += 3 * Math.max(0, 29 - Math.hypot(px - tx, py - ty))
             const dx = (tw + width) / 2 + 5 - Math.abs(px - tx)
             const dy = (tw === 6 ? inset + 5 : fontSize + 2) - Math.abs(py - ty)
             if (dx > 0 && dy > 0) penalty += 10 + Math.min(dx, dy) * 2
@@ -492,7 +503,7 @@ export function Scene({
     reserved.push([...q, width])
     labels.push(
       <text
-        key={labels.length}
+        key={key}
         pointerEvents={spinning ? 'auto' : undefined}
         {...events}
         opacity={opacity}
@@ -614,7 +625,7 @@ export function Scene({
       marks.push(
         <circle key={key} cx={o[0]} cy={o[1]} r="7" stroke={color} strokeWidth="2" fill="#121720" />,
       )
-      label(o, '{0}', color, [-1, 1])
+      label(key, o, '{0}', color, [-1, 1])
     } else if (dim === 1 && orbit) {
       // Project a finite, two-sided segment. Near end-on it shrinks to a point.
       const u =
@@ -791,9 +802,7 @@ export function Scene({
         key={i}
         className="context"
         opacity={
-          fade *
-          (paired || lesson ? 0.75 - reveal * 0.48 : 1) *
-          (tracing && !(mapping && left && focus.col === i) ? 0.44 : 1)
+          fade * (paired || lesson ? 0.75 - reveal * 0.48 : 1) * (tracing && !matchedAxis(i) ? 0.44 : 1)
         }
       >
         {!orbit && (
@@ -816,7 +825,7 @@ export function Scene({
         )}
         <text
           {...(left && mapping ? trace({ col: i }) : {})}
-          className={'axis-label ' + (left && mapping && i === focus.col ? 'matched' : '')}
+          className={'axis-label ' + (matchedAxis(i) ? 'matched' : '')}
           style={{ fontSize: fontSize * 0.8 }}
           x={axisText[0]}
           y={axisText[1]}
@@ -878,7 +887,7 @@ export function Scene({
     const along = scale(unit(p), -size)
     const normal = scale(unit(residual), size)
     const corner = add(add(p, along), normal)
-    const opacity = hasSelection ? dimmed : 1
+    const opacity = hasSelection && !rowFocus && !focus.x ? dimmed : 1
     projections.push(
       <g
         key="row-projection"
@@ -894,84 +903,85 @@ export function Scene({
         <circle cx={tip[0]} cy={tip[1]} r="4" fill="#08131a" stroke={green} strokeWidth="2" />
       </g>,
     )
-    label(tip, projector ? outputName : 'p', green, delta(p), {}, false, opacity)
+    label('projection', tip, projector ? outputName : 'p', green, delta(p), {}, false, opacity)
   }
-  if (dots) {
-    if (left)
-      vectors.forEach((v, i) => {
-        if (!norm(v)) return
-        const p = foot(x, v),
-          rel = sub(x, p),
-          projected = point(p)
-        const matched = vectors.flatMap((r, k) =>
-          norm(r) &&
-          norm(sub(foot(x, r), p)) < Math.max(norm(x), Number.MIN_VALUE) * 1e-12 + Number.MIN_VALUE
-            ? [k]
-            : [],
-        )
-        if (matched[0] !== i) return
-        const weight = action ? action.dotWeights[i] : 1
-        if (!weight) return
-        const traced = matched.some(picked)
-        const color = green
-        const size = Math.min(10 / s, norm(rel) / 3, norm(v) / 3)
-        const dx = scale(unit(v), size),
-          dy = scale(unit(rel), size)
-        marks.push(
-          <g key={'proj' + i} opacity={weight * (hasSelection && !traced ? dimmed : 0.58)}>
-            {line(z, p, green, 2)}
-          </g>,
-        )
-        projections.push(
-          <g
-            className="projection"
-            key={'foot' + i}
-            opacity={weight * (hasSelection && !traced ? 0.24 : 1)}
-          >
-            {traced && line(z, p, green, 3.2)}
-            <path d={segment(point(x), projected)} stroke="#05070d" strokeWidth="4" opacity=".48" />
-            <path
-              d={segment(point(x), projected)}
-              stroke={green}
-              strokeWidth={traced ? 3.6 : 2.7}
-              strokeDasharray=".1 6"
-              strokeLinecap="round"
-            />
-            {line(add(p, dx), add(add(p, dx), dy), color, 1.6)}
-            {line(add(p, dy), add(add(p, dx), dy), color, 1.6)}
-            <circle
-              cx={projected[0]}
-              cy={projected[1]}
-              r={traced ? 5 : 4}
-              fill={traced ? green : '#08131a'}
-              stroke={green}
-              strokeWidth="2"
-            />
-          </g>,
-        )
-        hits.push(
-          <g key={'guide' + i} {...trace({ rows: matched })}>
-            <path d={segment(point(x), projected)} stroke="transparent" strokeWidth="16" />
-            <circle cx={projected[0]} cy={projected[1]} r="10" fill="transparent" />
-          </g>,
-        )
-      })
-    else
-      b.forEach((k, i) => {
-        if (focus.row !== i && !focus.rows?.includes(i)) return
-        const p = scale(axis(d, i), k)
-        marks.push(
-          <g key={'measure' + i}>
-            {line(b, p, green, 1.5, '3 4')}
-            {line(z, p, green, 3)}
-          </g>,
-        )
-        const direction = scale(
-          perp(unit(delta(axis(d, i)))),
-          i === 0 ? Math.sign(b[1]) || -1 : -(Math.sign(b[0]) || 1),
-        )
-        label(point(p), fmt(k, 4), green, direction)
-      })
+  if (dots && left) {
+    vectors.forEach((v, i) => {
+      if (!norm(v)) return
+      const p = foot(x, v),
+        rel = sub(x, p),
+        projected = point(p)
+      const matched = vectors.flatMap((r, k) =>
+        norm(r) &&
+        norm(sub(foot(x, r), p)) < Math.max(norm(x), Number.MIN_VALUE) * 1e-12 + Number.MIN_VALUE
+          ? [k]
+          : [],
+      )
+      if (matched[0] !== i) return
+      const weight = action ? action.dotWeights[i] : 1
+      if (!weight) return
+      const traced = matched.some(picked)
+      const color = green
+      const size = Math.min(10 / s, norm(rel) / 3, norm(v) / 3)
+      const dx = scale(unit(v), size),
+        dy = scale(unit(rel), size)
+      marks.push(
+        <g key={'proj' + i} opacity={weight * (hasSelection && !traced ? dimmed : 0.58)}>
+          {line(z, p, green, 2)}
+        </g>,
+      )
+      projections.push(
+        <g
+          className="projection"
+          key={'foot' + i}
+          opacity={weight * (hasSelection && !traced ? 0.24 : 1)}
+        >
+          {traced && line(z, p, green, 3.2)}
+          <path d={segment(point(x), projected)} stroke="#05070d" strokeWidth="4" opacity=".48" />
+          <path
+            d={segment(point(x), projected)}
+            stroke={green}
+            strokeWidth={traced ? 3.6 : 2.7}
+            strokeDasharray=".1 6"
+            strokeLinecap="round"
+          />
+          {line(add(p, dx), add(add(p, dx), dy), color, 1.6)}
+          {line(add(p, dy), add(add(p, dx), dy), color, 1.6)}
+          <circle
+            cx={projected[0]}
+            cy={projected[1]}
+            r={traced ? 5 : 4}
+            fill={traced ? green : '#08131a'}
+            stroke={green}
+            strokeWidth="2"
+          />
+        </g>,
+      )
+      hits.push(
+        <g key={'guide' + i} {...trace({ rows: matched })}>
+          <path d={segment(point(x), projected)} stroke="transparent" strokeWidth="16" />
+          <circle cx={projected[0]} cy={projected[1]} r="10" fill="transparent" />
+        </g>,
+      )
+    })
+  }
+  // A row measures one output coordinate in every multiplication view.
+  if (!left && multiply) {
+    measures.forEach((i) => {
+      const k = b[i]
+      const p = scale(axis(d, i), k)
+      marks.push(
+        <g key={'measure' + i} className="measurement">
+          {line(b, p, green, 1.5, '3 4')}
+          {line(z, p, green, 3)}
+        </g>,
+      )
+      const direction = scale(
+        perp(unit(delta(axis(d, i)))),
+        i === 0 ? Math.sign(b[1]) || -1 : -(Math.sign(b[0]) || 1),
+      )
+      label('measure' + i, point(p), fmt(k, 4), green, direction)
+    })
   }
   function arrow(
     tail: Vec,
@@ -994,14 +1004,21 @@ export function Scene({
     const isDrag = kind === 'vector'
     const movingTogether = isDrag && linked(i)
     const f = kind === 'sum' ? { col: i } : target(i),
-      on = kind === 'sum' ? focus.col === i || (!left && linked(i)) : picked(i)
+      on = kind === 'sum' ? inputStep(i) || (!left && linked(i)) : picked(i)
     const related =
       on ||
       movingTogether ||
-      (i === -1 && (focus.x || (dots && rowFocus) || (!left && focus.outputChanged)))
+      (kind === 'sum' && focus.x && focus.col === undefined && !focus.changed) ||
+      (i === -1 &&
+        (focus.x ||
+          rowFocus ||
+          (left && focus.col !== undefined && !mapping) ||
+          (!left && focus.outputs?.length)))
     let opacity = 1
-    if (tracing) opacity = related ? 1 : dimmed
-    else if (kind === 'sum') opacity = left && dots ? 0.39 : 0.82
+    if (tracing) {
+      const opposite = left ? !rowFocus && !focus.x : focus.col === undefined && !focus.x
+      opacity = related ? 1 : opposite && !focus.changed ? 0.55 : dimmed
+    } else if (kind === 'sum') opacity = left && dots ? 0.39 : 0.82
     else if (i >= 0 && multiply && (!left || !dots)) opacity = 0.48
     const progress =
       action && i === -1 ? (left ? action.showInput : action.showOutput) : (lesson?.lengths[i] ?? 1)
@@ -1104,7 +1121,10 @@ export function Scene({
             : Math.abs(v[1]) < 0.01 && l > 1 && i >= 0
               ? [0.58 * Math.sign(v[0]), -1]
               : v
+      // Measurements can appear or disappear between pointerenter and pointerdown.
+      // Keep every vector bound to its own label through that change.
       label(
+        kind + (members?.[0] ?? i),
         p,
         text,
         color,
@@ -1159,9 +1179,11 @@ export function Scene({
             : linked(primary)
               ? blue
               : on
-                ? dots && left
+                ? left && multiply
                   ? green
-                  : white
+                  : !left && inputStep(primary)
+                    ? blue
+                    : white
                 : '#e6ecff'
     // The shaft follows the selected vector. Each name can be dragged separately.
     arrow(
@@ -1175,20 +1197,28 @@ export function Scene({
       equal.length > 1 ? equal : undefined,
     )
   })
-  if (mapping && left && focus.col !== undefined) {
-    const u = axis(d, focus.col)
-    const p = point(u)
-    marks.push(
-      <g key="unit">
-        {line(z, u, blue, 2.4)}
-        <circle cx={p[0]} cy={p[1]} r="4" fill={blue} />
-      </g>,
-    )
+  // Columns correspond to input directions, rows to output directions.
+  // Without a product, only the direction has a meaning on the opposite plot.
+  if (left || !multiply) {
+    for (const i of range(d)) {
+      if (!matchedAxis(i)) continue
+      const u = axis(d, i)
+      const showWeight = multiply && !mapping && !!x[i]
+      const endpoint = showWeight ? scale(u, x[i]) : u
+      const p = point(endpoint)
+      marks.push(
+        <g key={'unit' + i} className="coordinate">
+          {showWeight && line(x, endpoint, blue, 1.5, '3 4')}
+          {line(z, endpoint, blue, 2.4)}
+          <circle cx={p[0]} cy={p[1]} r="4" fill={blue} />
+        </g>,
+      )
+    }
   }
   if (mapping)
     terms.forEach((_, i) => {
       if (!x[i]) return
-      const active = focus.col === i
+      const active = inputStep(i)
       if (action && !action.steps[i]) return
       const end = action ? add(sums[i], scale(sub(sums[i + 1], sums[i]), action.steps[i])) : sums[i + 1]
       arrow(
@@ -1196,7 +1226,7 @@ export function Scene({
         end,
         i,
         '',
-        action ? '#ffd18a' : active ? white : '#bdc8e3',
+        action ? '#ffd18a' : active ? blue : '#bdc8e3',
         action ? 3.1 : active ? 3.5 : 2,
         'sum',
       )
@@ -1217,7 +1247,6 @@ export function Scene({
         <circle key="zero" cx={o[0]} cy={o[1]} r="8" fill="none" stroke={white} strokeWidth="1.5" />,
       )
   }
-  const tracedRows = focus.rows ?? (focus.row !== undefined ? [focus.row] : [])
   const outside =
     !transitioning &&
     [...displayed, ...(patch?.corners ?? [])].some((v) => {
@@ -1316,7 +1345,7 @@ export function Scene({
           />
         )}
       </svg>
-      {!planeOnly && dots && left && tracedRows.length > 0 && (
+      {!planeOnly && multiply && left && tracedRows.length > 0 && (
         <div className="dot-readout" style={{ fontSize: Math.max(15, fontSize * 0.82) }}>
           {tracedRows.map((i) => {
             const rounded = Number(b[i].toPrecision(4))

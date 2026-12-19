@@ -98,6 +98,26 @@ try {
   await click('Both')
   await click('Auto rotate')
   await still(2400)
+  await click('Auto rotate')
+  for (const example of [/^A plane in 3D/, /^Collapse to a line/]) {
+    await click('Examples')
+    await click(example)
+    await page.keyboard.press('Escape')
+    await page.mouse.move(2, 2)
+    await advance(1500)
+    const flat = page.locator('svg.plot:not(.orbit)')
+    await flat.locator('.vector-text').first().hover()
+    await still(1300)
+    await page.mouse.down()
+    await still(1300)
+    await page.mouse.up()
+    await page.mouse.move(2, 2)
+    await advance(1200)
+    const speeds = await speed()
+    near(Math.max(...speeds), 16)
+    assert.equal(Math.min(...speeds), 0)
+  }
+  console.log('Passed mixed 2D and 3D pauses in both directions')
   console.log(
     'Passed paired rotation, hold, manual drag, shared resume, hover, zoom, entry editing, solo speed and auto rotate off.',
   )

@@ -7,7 +7,7 @@ export type Focus = {
   col?: number
   x?: boolean
   changed?: number[]
-  outputChanged?: boolean
+  outputs?: number[]
   rows?: number[]
 }
 export type Camera = {
@@ -53,6 +53,7 @@ export function Field({
   active,
   measured,
   hover,
+  editing,
   leave,
   pin,
 }: {
@@ -62,6 +63,7 @@ export function Field({
   active: boolean
   measured: boolean
   hover: () => void
+  editing: (active: boolean) => void
   leave: () => void
   pin: () => void
 }) {
@@ -86,7 +88,7 @@ export function Field({
       onPointerEnter={hover}
       onPointerLeave={leave}
       onFocus={(e) => {
-        hover()
+        editing(true)
         setDraft(String(value))
         const el = e.target
         requestAnimationFrame(() => {
@@ -94,6 +96,7 @@ export function Field({
         })
       }}
       onBlur={() => {
+        editing(false)
         setDraft(null)
         leave()
       }}
@@ -104,6 +107,9 @@ export function Field({
       }}
       onPointerDown={(e) => {
         if (e.button !== 0 || document.activeElement === e.currentTarget) return
+        // A drag on a different cell must release the previous typing focus.
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+        hover()
         e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
         drag.current = { x: e.clientX, v: value, moved: false }
@@ -142,6 +148,7 @@ export function MatrixBox({
   name,
   focus,
   setHover,
+  setEditing,
   pin,
   edit,
   fixed,
@@ -151,6 +158,7 @@ export function MatrixBox({
   name: 'A' | 'x' | 'b'
   focus: Focus
   setHover: (f: Focus | null) => void
+  setEditing: (f: Focus | null) => void
   pin: (f: Focus) => void
   edit?: (i: number, j: number, n: number) => void
 }) {
@@ -160,7 +168,7 @@ export function MatrixBox({
     n = data[0].length
   const activeR = (i: number) => focus.row === i || !!focus.rows?.includes(i)
   const linkedRow = (i: number) => focus.col !== undefined && focus.changed?.includes(i)
-  const linkedCol = (j: number) => focus.row !== undefined && focus.changed?.includes(j)
+  const linkedCol = (j: number) => (focus.row !== undefined || focus.x) && focus.changed?.includes(j)
   const events = (f: Focus) => ({
     onPointerEnter: () => setHover(f),
     onPointerLeave: () => setHover(null),
@@ -210,14 +218,18 @@ export function MatrixBox({
       {data.map((r, i) =>
         r.map((v, j) => {
           const f = name === 'A' ? { row: i, col: j } : name === 'x' ? { col: i, x: true } : { row: i }
-          const active =
-            name === 'A' && focus.changed
-              ? (focus.row === i && linkedCol(j)) || (focus.col === j && linkedRow(i))
-              : name === 'b' && focus.changed && focus.col !== undefined
-                ? !!focus.outputChanged && linkedRow(i)
-                : name === 'x'
-                  ? focus.col === i || !!(focus.x && focus.col === undefined)
-                  : activeR(i) || (name === 'A' && focus.col === j)
+          let active = activeR(i) || focus.col === j
+          if (name === 'x') {
+            active =
+              focus.col === i ||
+              (!!focus.x && focus.col === undefined && (focus.changed?.includes(i) ?? true))
+          } else if (name === 'b') {
+            active = focus.outputs?.includes(i) ?? activeR(i)
+          } else if (focus.changed) {
+            active = focus.x
+              ? focus.changed.includes(j)
+              : !!((focus.row === i && linkedCol(j)) || (focus.col === j && linkedRow(i)))
+          }
           const label = name === 'A' ? 'A ' + (i + 1) + ', ' + (j + 1) : name + ' ' + (i + 1)
           return edit ? (
             <Field
@@ -226,6 +238,7 @@ export function MatrixBox({
               active={!!active}
               measured={!!active && activeR(i) && name === 'A'}
               hover={() => setHover(f)}
+              editing={(active) => setEditing(active ? f : null)}
               leave={() => setHover(null)}
               pin={() => pin(f)}
               value={v}
