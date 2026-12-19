@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import 'katex/dist/katex.min.css'
 import { readShare, shareHash } from './share'
+import { useAutoOrbit } from './useAutoOrbit'
 import { EditHistory } from './editHistory'
 import { RowSpanLesson } from './RowSpanLesson'
 import {
@@ -141,6 +142,16 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   }
   useEffect(() => () => window.clearTimeout(leaveTimer.current), [])
   const [overEntry, setOverEntry] = useState(false)
+  const [entryFocused, setEntryFocused] = useState(false)
+  const [captured, setCaptured] = useState(false)
+  const rows3D = !lesson && rotate && plot !== 'Columns' && dimensions[0] === 3
+  const columns3D = !lesson && rotate && plot !== 'Rows' && dimensions[1] === 3
+  const paired = rows3D && columns3D
+  const inspectingEntry = paired
+    ? overEntry || entryFocused
+    : overEntry && (rows3D ? hot?.row !== undefined || !!hot?.x : hot?.col !== undefined)
+  const paused = (paired && captured) || (controlsOpen && editorOpen && inspectingEntry)
+  const orbit = useAutoOrbit(rows3D, columns3D, paused, setCams)
   const [version, setVersion] = useState(0)
   const [replay, setReplay] = useState(0)
   const [m, n] = [a.length, a[0].length]
@@ -481,6 +492,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   return (
     <main
       id="matrix-playground"
+      onGotPointerCapture={() => setCaptured(true)}
+      onLostPointerCapture={() => setCaptured(false)}
       onPointerDownCapture={(event) => {
         if (panel && !editorOpen && !toolbar.current?.contains(event.target as Node)) setPanel(null)
         setShowHint(false)
@@ -712,8 +725,10 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
           </div>
           <div
             className="equation"
+            onFocusCapture={(e) => setEntryFocused(e.target instanceof HTMLInputElement)}
+            onBlurCapture={() => setEntryFocused(false)}
             onPointerOver={(e) => {
-              if (motionEnabled && e.pointerType !== 'touch')
+              if ((motionEnabled || paired) && e.pointerType !== 'touch')
                 setOverEntry(!!(e.target as Element).closest('input,button'))
             }}
             onPointerLeave={() => setOverEntry(false)}
@@ -794,11 +809,6 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
           const { basis, complement } = geometry.sides[i]
           const ambient = i ? m : n
           const shown = [geometry.rank > 0, complement.length > 0]
-          const inspectingEntry =
-            controlsOpen &&
-            editorOpen &&
-            overEntry &&
-            (i === 0 ? hot?.row !== undefined || hot?.x : hot?.col !== undefined)
           return (
             <div className="pane" key={i}>
               {panels.length === 2 && position === 0 && (
@@ -838,7 +848,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 key={[m, n, version].join('/')}
                 {...{
                   side: i,
-                  autoRotate: rotate && !inspectingEntry,
+                  autoRotate: orbit[i],
                   interact,
                   fixedRange: preview?.range ?? fixedRange,
                   presenting: !controlsOpen,

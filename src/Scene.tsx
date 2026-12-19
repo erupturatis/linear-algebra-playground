@@ -1,9 +1,8 @@
-import { spanPatch, coveredFraction, projection3D, orbitSpeed, niceStep } from './projection'
+import { spanPatch, coveredFraction, projection3D, niceStep } from './projection'
 import type { RowSpanFrame, ActionFrame } from './rowSpan'
 import { DepthAxes } from './DepthAxes'
 import { flushSync } from 'react-dom'
 import {
-  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -36,13 +35,15 @@ import {
   type Snap,
 } from './math'
 import { MathText, fmt, subscript, type Camera, type Focus } from './shared'
+import type { AutoOrbit } from './useAutoOrbit'
+
 type Props = {
   followVectors?: boolean
   lesson?: RowSpanFrame | ActionFrame
   side: number
   projection: boolean
   projector: boolean
-  autoRotate: boolean
+  autoRotate?: AutoOrbit
   interact: () => void
   presenting: boolean
   transitioning: boolean
@@ -141,35 +142,18 @@ export function Scene({
   }, [])
   // Keep the hover local. The shared highlight can also come from the other plot.
   const hoveredTarget = useRef<Element | null>(null)
-  const resumeAt = useRef(0)
-  const pauseOrbit = () => {
-    resumeAt.current = performance.now() + 450
-  }
-  const advance = useEffectEvent((angle: number) => {
-    setCam({ ...cam, angle: cam.angle + angle })
-  })
-  const spinning = autoRotate && vectors[0].length === 3
-  useEffect(() => {
-    if (!spinning) return
-    let frameId: number
-    let last = performance.now()
-    resumeAt.current = last + 450
-    function tick(now: number) {
-      const dt = Math.min(50, now - last)
-      last = now
-      if (
-        !drag.current &&
-        !hoveredTarget.current?.isConnected &&
-        now > resumeAt.current &&
-        !document.hidden
-      ) {
-        advance((dt / 1000) * orbitSpeed * Math.min(1, (now - resumeAt.current) / 350))
-      }
-      frameId = requestAnimationFrame(tick)
+  const spinning = !!autoRotate
+  const pauseOrbit = () => autoRotate?.pause()
+  useLayoutEffect(() => {
+    if (!autoRotate) return
+    const held = () => !!drag.current || !!hoveredTarget.current?.isConnected
+    autoRotate.held.add(held)
+    autoRotate.pause()
+    return () => {
+      autoRotate.held.delete(held)
+      hoveredTarget.current = null
     }
-    frameId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frameId)
-  }, [spinning])
+  }, [autoRotate])
 
   const zoom = useEffectEvent((e: WheelEvent) => {
     if (
@@ -1263,7 +1247,7 @@ export function Scene({
         onPointerDownCapture={pauseOrbit}
         onPointerDown={(e) => begin(e, -2)}
         onPointerOut={() => {
-          if (hoveredTarget.current) resumeAt.current = Math.max(performance.now(), resumeAt.current)
+          if (hoveredTarget.current) autoRotate?.pause('hover')
           hoveredTarget.current = null
         }}
         onPointerLeave={() => {

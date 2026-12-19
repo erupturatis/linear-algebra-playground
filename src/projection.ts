@@ -16,6 +16,7 @@ const degrees = Math.PI / 180
 export const homeView = { angle: 189 * degrees, tilt: 40 * degrees, zoom: 1 }
 export const degreesPerSecond = 16
 export const orbitSpeed = degreesPerSecond * degrees
+export const pairedOrbitSpeed = 5 * degrees
 const framing = 0.695
 
 export const niceStep = (v: number) => {

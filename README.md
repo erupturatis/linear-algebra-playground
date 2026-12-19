@@ -16,11 +16,13 @@ Use Node 22.18+ or Node 24. Install with `npm ci`, then use `npm run dev` for th
 
 **Matrix** edits values and dimensions. Drag a vector tip to change it, or drag an axis handle to isolate one coordinate. Hold Shift to bypass snapping. Drag the background to rotate a 3D view. Press C to hide or show the top controls. Cmd/Ctrl+Z undoes one edit or drag. Add Shift to redo.
 
-For a clean orbit, choose **Examples → A plane in 3D**, then **View → Plane only**. This focuses the 3D plot and hides the vectors and labels. Drag to turn it, or let it rotate at 16° per second. Reduced motion keeps the camera still until you drag. Select **Plane only** again to restore the vectors, or choose **Both** to restore both plots.
+For a clean orbit, choose **Examples → A plane in 3D**, then **View → Plane only**. This focuses the 3D plot and hides the vectors and labels. Drag to turn it, or let it rotate at 16° per second. When both plots are 3D, they turn at 5° per second and pause together while you interact with either plot. Reduced motion keeps the camera still until you drag. Select **Plane only** again to restore the vectors, or choose **Both** to restore both plots.
 
 On phones, tap **Matrix**, **Examples** or **View** at the bottom to open the corresponding panel. The divider still works. Tap in fullscreen to bring the controls back.
 
 On a hosted playground, **Share** copies a link with the matrix, input, visible plots, layout and cameras in the URL fragment. Anyone with the link can see these values. The shared scene opens paused. Choose **View → Auto rotate** to resume. Links copied on localhost only work on a computer serving the playground at that address.
+
+Run `node tests/orbit-browser.mjs` with the standalone demo on port 5173 and Chrome installed to check paired rotation and pauses.
 
 Run `node tests/layout-browser.mjs` with the local Astro site running to test the toolbar across breakpoints, share and restore a view, and check touch interaction.
 

@@ -14,7 +14,6 @@ import './lesson.css'
 
 const noop = () => {}
 const idle = {
-  autoRotate: false,
   projection: false,
   projector: false,
   pinned: null,
