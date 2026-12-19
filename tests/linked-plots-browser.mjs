@@ -64,10 +64,15 @@ try {
         await send('touchStart')
         await send('touchMove', 20)
         await send('touchMove', 50)
+        // Model a precise drop. A zero-duration CDP swipe can start a fling
+        // in Linux Chrome and consume the next tap as a stop gesture.
+        await page.waitForTimeout(150)
+        assert.ok((await columns.getAttribute('aria-label')).endsWith(expected), text + ' during drag')
         await send('touchEnd')
         // Wait for the drag to release its handles before starting the next tap.
         await columns.locator('.handle').first().waitFor({ state: 'detached' })
         assert.ok((await columns.getAttribute('aria-label')).endsWith(expected), text)
+        await page.waitForTimeout(250)
       }
     }
     await example('120°')
