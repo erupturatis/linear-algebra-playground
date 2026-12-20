@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { add, cameraAxes, chain, transpose, dot, norm, scale, sub, unit } from '../src/math.ts'
+import { add, cameraAxes, chain, span, transpose, dot, norm, scale, sub, unit } from '../src/math.ts'
 import {
+  volumeAt,
+  volumeDuration,
   collapseAt,
   collapseDuration,
   rowsReady,
@@ -15,7 +17,7 @@ import {
   rowSpanAt,
   rowRange,
 } from '../src/rowSpan.ts'
-import { spanPatch, coveredFraction, projection3D } from '../src/projection.ts'
+import { fixedSpan, coveredFraction, projection3D } from '../src/projection.ts'
 
 test('the two tips collapse together onto opposite rays without leaving the plane', () => {
   const ranks: number[] = []
@@ -37,9 +39,8 @@ test('the two tips collapse together onto opposite rays without leaving the plan
     assert.ok(plane <= previousHeight)
     previousHeight = plane
     assert.equal(rank, plane > 0 ? 2 : 1)
-    const patch = spanPatch(vectors, rank)!
-    const height = norm(sub(patch.corners[0], patch.corners.at(-1)!))
-    if (rank === 2) assert.ok(Math.abs(height - 2 * norm(sub(c, scale(a, 0.5)))) < 1e-9)
+    const shape = fixedSpan(span(vectors), 3)!
+    if (rank === 2) assert.ok(Math.abs(norm(sub(shape.corners[0], shape.corners[3])) - 6) < 1e-9)
   }
   assert.deepEqual(ranks, [1, 2, 1])
   const [, second, third] = collapseAt(collapseDuration).vectors
@@ -110,7 +111,7 @@ test('the rows ease in with the camera fixed at (1,1,1) and the upper edge reced
   assert.deepEqual(rowSpanAt(1.3).lengths.map(Boolean), [true, true, false])
   assert.deepEqual(rowSpanAt(1.7).lengths.map(Boolean), [true, true, false])
   assert.deepEqual(rowSpanAt(2.7).vectors, rows)
-  const { corners } = spanPatch(rows, 2)!
+  const { corners } = fixedSpan(span(rows), 3)!
   for (let frame = 0; frame <= 60 * duration; frame++) {
     const { camera } = rowSpanAt(frame / 60)
     assert.deepEqual(camera, rowSpanAt(0).camera)
@@ -123,83 +124,30 @@ test('the rows ease in with the camera fixed at (1,1,1) and the upper edge reced
   }
 })
 
-test('the line follows its tip and the rectangle tracks the outermost tips throughout the shot', () => {
-  const cornerCounts = new Set<number>()
+test('fixed edges remain in place throughout a plane reveal', () => {
+  const completed = fixedSpan(span(rows), 3)!
   for (let f = 0; f <= duration * 60; f++) {
-    const { vectors, rank, camera } = rowSpanAt(f / 60)
-    const patch = spanPatch(vectors, rank, rowRange / (camera.zoom * 9))
-    if (rank === 0) {
-      assert.equal(patch, null)
-      continue
-    }
-    assert.ok(patch)
-    const view = projection3D(camera, (720 * 0.395 * camera.zoom) / rowRange, 720)
-    const corners = patch.corners
-    cornerCounts.add(corners.length)
-    for (const p of corners) {
-      assert.ok(view.project(scale(p, 1.05)).every((x) => Math.abs(x) < 0.46 * 720))
-    }
-    if (!patch.grid) {
-      assert.deepEqual(corners, [vectors[0], scale(vectors[0], -1)])
-      continue
-    }
-    assert.equal(corners.length, 4)
-    const [a, b, c, d] = corners
-    assert.ok(norm(add(a, c)) < 1e-10 && norm(add(b, d)) < 1e-10)
-    const u = sub(b, a),
-      v = sub(d, a)
-    assert.ok(Math.abs(dot(u, v)) < 1e-10)
-    for (const edge of [u, v]) {
-      const bound = Math.max(...vectors.map((p) => Math.abs(dot(p, unit(edge)))))
-      assert.ok(Math.abs(norm(edge) / 2 - bound) < 1e-10)
-    }
-    for (const segment of patch.grid) {
-      for (const p of segment) {
-        assert.ok(
-          corners.some((a, i) => {
-            const b = corners[(i + 1) % corners.length]
-            return Math.abs(norm(sub(a, p)) + norm(sub(b, p)) - norm(sub(a, b))) < 1e-8
-          }),
-        )
-      }
-    }
+    const { basis, rank } = rowSpanAt(f / 60)
+    const shape = fixedSpan(basis, 3)
+    if (rank === 0) assert.equal(shape, null)
+    if (rank === 1) assert.ok(Math.abs(norm(shape!.line!) - 3.42) < 1e-10)
+    if (rank === 2)
+      for (const corner of shape!.corners)
+        assert.ok(completed.corners.some((q) => norm(sub(q, corner)) < 1e-8))
   }
-  assert.deepEqual([...cornerCounts], [2, 4])
 })
-
-test('only new extremes extend the rectangle, independently of vector order', () => {
-  const u = [2, 0, 0],
-    v = [1, 3, 0]
-  const dimensions = (vs: number[][]) => {
-    const { corners } = spanPatch(vs, 2)!
-    assert.equal(corners.length, 4)
-    return [0, 1]
-      .map((i) => Math.max(...corners.map((p) => Math.abs(p[i]))))
-      .map((x) => Number(x.toFixed(10)))
-  }
-  for (const w of [[0, 0, 0], u, scale(v, -1), scale(add(u, v), 0.5), scale(u, 0.3)]) {
-    assert.deepEqual(dimensions([u, w, v]), [2, 3])
-  }
-  const w = add(u, v)
-  assert.deepEqual(dimensions([u, v, w]), [3, 3])
-  assert.deepEqual(dimensions([v, w, u]), dimensions([u, v, w]))
-  assert.deepEqual(dimensions([u, scale(u, -2), v]), [4, 3])
-  const before = spanPatch(rows.slice(0, 2), 2, 0.5)!.corners
-  for (const p of spanPatch(rows, 2, 0.5)!.corners) {
-    assert.ok(before.some((q) => norm(sub(p, q)) < 1e-10))
-  }
-  assert.equal(norm(spanPatch([u, scale(u, -2)], 1)!.line!), 4)
-  assert.equal(spanPatch([u, v, [0, 0, 1]], 3), null)
-  const projected = spanPatch(
-    [
-      [2, 0],
-      [1, 3],
-    ],
+test('the hidden segment ends at the edge of a fixed square', () => {
+  const projected = fixedSpan(
+    span([
+      [1, 0],
+      [0, 1],
+    ]),
     2,
   )!.corners
   assert.ok(Math.abs(coveredFraction([6, 6], projected) - 2 / 6) < 1e-10)
   assert.equal(coveredFraction([0.1, 0.1], projected), 1)
 })
+
 test('constrained tip follows the pointer in perspective and stays planar even edge-on', () => {
   const frame = rowSpanAt(duration)
   const normal = frame.complement[0]
@@ -212,4 +160,47 @@ test('constrained tip follows the pointer in perspective and stays planar even e
   }
   const edge = projection3D({ angle: 0, tilt: 0 }, 105, 720)
   assert.deepEqual(edge.dragInPlane([1, 0, 0], [30, 40], [0, 1, 0]), edge.drag([1, 0, 0], [30, 0]))
+})
+
+test('one entry lifts both squares into fixed cubes and returns to the original planes', () => {
+  for (const t of [26, 26.6, 27.5, 28.5, 30.1, 31]) {
+    const { rank, vectors, columns } = actionAt(t)
+    for (const tips of [vectors, columns]) {
+      const patch = fixedSpan(span(tips), 3)!
+      assert.equal(patch.corners.length, rank === 3 ? 8 : 4)
+      if (rank === 2) {
+        assert.equal(patch.box, undefined)
+        continue
+      }
+      assert.deepEqual(patch.box!.radii, [2.04, 2.04, 2.04])
+      for (const p of patch.corners) assert.deepEqual(p.map(Math.abs), patch.box!.radii)
+    }
+  }
+})
+
+test('r₃ alone opens the cube, then r₂ alone brings it into a new plane', () => {
+  const start = volumeAt(0),
+    end = volumeAt(volumeDuration)
+  const ranks: number[] = []
+  const edits: number[] = []
+  let prev = start
+  for (let n = 0; n <= 60 * volumeDuration; n++) {
+    const frame = volumeAt(n / 60)
+    if (ranks.at(-1) !== frame.rank) ranks.push(frame.rank)
+    frame.vectors.forEach((v, i) => {
+      assert.deepEqual(v.slice(1), start.vectors[i].slice(1))
+      if (v[0] !== prev.vectors[i][0] && edits.at(-1) !== i) edits.push(i)
+    })
+    if (frame.extrusion) {
+      const plane = frame.extrusion.planes[0]
+      const target = edits.at(-1) === 2 ? start : end
+      assert.deepEqual(plane.basis, target.basis)
+      const sum = frame.vectors.reduce(add)
+      assert.ok(Math.abs(norm(sum) - 2 * frame.extrusion.amount) < 1e-10)
+    }
+    prev = frame
+  }
+  assert.deepEqual(edits, [2, 1])
+  assert.deepEqual(ranks, [2, 3, 2])
+  assert.ok(Math.abs(dot(start.complement[0], end.complement[0])) < 0.9)
 })

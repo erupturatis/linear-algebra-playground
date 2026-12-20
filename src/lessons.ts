@@ -3,6 +3,8 @@ import {
   actionDuration,
   collapseAt,
   collapseDuration,
+  volumeAt,
+  volumeDuration,
   duration,
   outputRange,
   rowRange,
@@ -18,6 +20,7 @@ import type { SceneState } from './share.ts'
 export const durations = {
   'row-span': duration,
   'row-collapse': collapseDuration,
+  'row-volume': volumeDuration,
   'matrix-action': actionDuration,
   ...lengths,
 }
@@ -25,6 +28,7 @@ export type Lesson = keyof typeof durations
 export const titles: Record<Lesson, string> = {
   'row-span': 'Build the row space',
   'row-collapse': 'Three rows, one line',
+  'row-volume': 'Two planes, one cube',
   'matrix-action': 'Rows to columns',
   'orbit-image': 'A circle collapses to a line',
   circle: 'Stretch a circle',
@@ -55,7 +59,6 @@ export function frameState(frame: PlaygroundFrame): SceneState {
   const mode = frame.mode ?? preset.layer
   const multiply = mode !== 'matrix'
   return {
-    followVectors: false,
     trace: frame.trace,
     a: frame.a ?? preset.a,
     x: frame.x ?? preset.x,
@@ -74,6 +77,7 @@ export function lessonAt(id: Lesson, time: number) {
   if (Object.hasOwn(lengths, id)) {
     const construction = id === 'basis' ? basisAt(time) : undefined
     const state = frameState(construction ?? motionAt(id as Motion, time))
+    if (id === 'orbit-image') state.hideNull = true
     // The side-view annotation is valid only during the filmed construction.
     // Keep the camera pose when editing, but let the editor place its own labels.
     if (construction) {
@@ -83,15 +87,17 @@ export function lessonAt(id: Lesson, time: number) {
     return { state, scene: null, action: null, construction }
   }
   const action = id === 'matrix-action' ? actionAt(time) : null
-  const scene = action ?? (id === 'row-collapse' ? collapseAt(time) : rowSpanAt(time))
+  const scene =
+    action ??
+    (id === 'row-volume' ? volumeAt(time) : id === 'row-collapse' ? collapseAt(time) : rowSpanAt(time))
   const both = action?.split === 1
-  const sceneScale = 1 + 0.08 * (action?.split ?? 0)
+  const sceneScale = id === 'row-volume' ? 0.95 : 1 + 0.08 * (action?.split ?? 0)
   const fixedRange = both ? outputRange : rowRange
   const state: SceneState = {
     a: scene.vectors,
     x: action?.x ?? [1, 1, 1],
     example: null,
-    followVectors: !action,
+    hideNull: !action?.nullSize,
     multiply: !!action?.showInput,
     layers: { dots: !both, basis: both, projection: false },
     fixedRange,

@@ -106,13 +106,6 @@
     visibility: hidden;
     transition: none;
   }
-  .toolbar .examples .lesson-button {
-    color: var(--acc);
-    justify-content: flex-start;
-    gap: 8px;
-    flex-wrap: nowrap;
-    text-align: left;
-  }
 }
 
 #matrix-playground {
@@ -142,9 +135,6 @@
   .row-lesson[data-clean='false'] .lesson-plot {
     top: calc(var(--float-top) + 46px);
   }
-  .row-lesson[data-clean='false']:has(.reference-caption) .lesson-plot {
-    top: calc(var(--float-top) + 72px);
-  }
   @media (max-width: 1130px) {
     .row-lesson[data-clean='false']:not(:has(.lesson-math)) .lesson-plot {
       bottom: calc(52px + max(8px, env(safe-area-inset-bottom)));
@@ -160,16 +150,6 @@
     .row-lesson[data-clean='false']:has(.lesson-math) .lesson-plot {
       bottom: max(14%, 96px);
     }
-  }
-  .reference-caption {
-    position: absolute;
-    top: calc(var(--float-top) + 52px);
-    left: 50%;
-    transform: translateX(-50%);
-    white-space: nowrap;
-    color: var(--acc);
-    font-size: 12px;
-    pointer-events: none;
   }
   &:has(.row-lesson[data-clean='true']) .controls-drawer {
     visibility: hidden;

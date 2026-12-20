@@ -1,3 +1,4 @@
+import { dependentRows, dependentInput } from './presets.ts'
 import { add, scale, spaces, transpose, product } from './math.ts'
 
 // The first row is horizontal, so the existing plane grid opens along it.
@@ -7,11 +8,7 @@ const r2 = [0, 2, -3]
 export const rows = [r1, r2, add(r1, r2)]
 export const duration = 5
 export const actionIntroDuration = 9
-export const actionRows = [
-  [2, 0, -1],
-  [-1, 3, 2],
-  [1, 3, 1],
-]
+export const actionRows = dependentRows
 export const rowRange = 3.35
 const ease = (t: number, a: number, b: number) => {
   const x = Math.min(1, Math.max(0, (t - a) / (b - a)))
@@ -36,18 +33,20 @@ export function rowSpanAt(t: number) {
     camera: { angle: Math.PI / 4, tilt: Math.atan(1 / Math.sqrt(2)), zoom: 1.17 },
   }
 }
-export type RowSpanFrame = ReturnType<typeof rowSpanAt | typeof collapseAt>
+export type RowSpanFrame = ReturnType<typeof rowSpanAt | typeof collapseAt | typeof volumeAt>
 
 // Keep the first row fixed. The other tips move in parallel, losing
 // their shared perpendicular component together and landing on opposite rays.
 export const rowsReady = 3.3
-export const collapseDuration = 6.5
+const collapseStart = rowsReady + 0.65
+const collapseSeconds = 2.4
+export const collapseDuration = collapseStart + collapseSeconds + 1.15
 export function collapseAt(t: number) {
   const lengths = [ease(t, -0.12, 1.2), ease(t, 1, 2.36), ease(t, 2.14, rowsReady)]
   // Anchor the orbit and collapse to the completed plane so the reveal can be retimed independently.
   const elapsed = t - rowsReady
   // Smoothstep in the remaining distance keeps the tips moving until contact.
-  const remaining = Math.max(0, Math.min(1, (2.43 - elapsed) / 2.1))
+  const remaining = Math.max(0, Math.min(1, 1 - (t - collapseStart) / collapseSeconds))
   const height = remaining * remaining * (3 - 2 * remaining)
   const first = [-3, 0, 1.5]
   const lift = scale([-0.5, 3, -1], height)
@@ -60,7 +59,39 @@ export function collapseAt(t: number) {
     plane: frame.rank === 2 ? height * lengths[1] : 0,
     guides: 0,
     guideOpacity: 0,
-    camera: { angle: 0.9035 - 0.115 * elapsed, tilt: 0.6, zoom: 1.14 },
+    camera: { angle: 0.9035 - 0.091 * elapsed, tilt: 0.6, zoom: 1.14 },
+  }
+}
+
+// Two X-handle drags. At both ends r₁ + r₂ + r₃ = 0, but the
+// second plane keeps the new r₃ and uses r₂ to restore dependence.
+const liftEnd = 3.05
+const settleStart = liftEnd + 0.7
+const settleEnd = settleStart + 2.25
+export const volumeDuration = settleEnd + 1
+function volumeRows(lift: number, settle: number) {
+  return [
+    [-0.5, 0.5, 2.5],
+    [-2 * settle, 1.5, -2],
+    [0.5 + 2 * lift, -2, -0.5],
+  ]
+}
+const openingPlanes = spaces(volumeRows(0, 0)).sides
+const closingPlanes = spaces(volumeRows(1, 1)).sides
+export function volumeAt(t: number) {
+  const lift = ease(t, 0.8, liftEnd)
+  const settle = ease(t, settleStart, settleEnd)
+  const geometry = frameGeometry(volumeRows(lift, settle), [1, 1, 1])
+  const amount = lift - settle
+  return {
+    ...geometry,
+    extrusion:
+      geometry.rank === 3 && amount < 1
+        ? { planes: settle > 0 ? closingPlanes : openingPlanes, amount }
+        : null,
+    guides: 0,
+    guideOpacity: 0,
+    camera: { angle: 1.13 - 0.09 * t, tilt: 0.6, zoom: 1.14 },
   }
 }
 
@@ -102,9 +133,10 @@ export function actionIntroAt(t: number) {
 // Both views come from one matrix. The final gesture moves row 3 along x,
 // which is also a change along the third axis of column 1.
 export const actionDuration = 32
-export const input = [2, 1, -1]
+export const input = dependentInput
 export const outputRange = 5.15
 const output = product(actionRows, input)
+const actionPlanes = spaces(actionRows).sides
 export function actionAt(t: number) {
   const opening = actionIntroAt(Math.min(actionIntroDuration, t))
   const fadeDuring = (start: number, end: number, fade = 0.3) =>
@@ -154,6 +186,8 @@ export function actionAt(t: number) {
   ]
   return {
     ...opening,
+    // Use the edit itself as the clock so seeking and recording are deterministic.
+    extrusion: rank === 3 && edit < 0.25 ? { planes: actionPlanes, amount: ease(edit, 0, 0.25) } : null,
     rank,
     vectors,
     ...sides[0],

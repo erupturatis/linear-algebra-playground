@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { shareHash } from '../src/share.ts'
 import { rows, duration, rowSpanAt, rowRange } from '../src/rowSpan.ts'
 import { homeView } from '../src/projection.ts'
-const base = 'http://127.0.0.1:4397/work/linear-algebra/'
+const base = process.env.URL || 'http://127.0.0.1:4397/work/linear-algebra/'
 const state = {
   a: rows.slice(0, 2),
   x: [1, 1, 1],
@@ -15,7 +15,6 @@ const state = {
   swapped: false,
   ratio: 50,
   cams: [rowSpanAt(duration).camera, homeView],
-  followVectors: true,
 }
 const link = base + shareHash(state)
 const allRows = base + shareHash({ ...state, a: rows })
@@ -36,9 +35,13 @@ try {
       if (process.env.PREVIEW_DIR)
         await page.screenshot({ path: process.env.PREVIEW_DIR + '/' + name + '-' + width + '.png' })
     }
+    await page.goto(base)
+    await click('View')
+    assert.equal(await page.locator('.space-styles').count(), 0)
+    await page.keyboard.press('Escape')
     await page.goto(link)
     const svg = page.locator('svg.plot')
-    const panel = svg.locator('g.context[mask] polygon')
+    const panel = svg.locator('g.context[mask] polygon:not(.vector-span-box polygon)')
     const points = () => panel.getAttribute('points')
     await page.locator('svg.plot .grab-tip').nth(1).waitFor()
     await page.evaluate(() => document.fonts.ready)
@@ -63,15 +66,9 @@ try {
     const dragged = await points()
     assert.notEqual(dragged, start)
     await click('View')
-    const toggle = page.getByRole('button', { name: 'Follow vectors', exact: true })
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
     await capture('view')
-    await toggle.click()
-    assert.notEqual(await points(), dragged)
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
-    await toggle.click()
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
-    assert.equal(await points(), dragged, 'comparing grid styles should preserve the framing')
+    assert.equal(await svg.locator('.plane-fade').count(), 0)
+    assert.equal(await points(), dragged)
     await page.goto(base + shareHash({ ...state, plot: 'Columns' }))
     await page.waitForFunction(() =>
       document.querySelector('svg.plot')?.getAttribute('aria-label')?.startsWith('Column'),
@@ -111,24 +108,19 @@ try {
     assert.equal(corners.length, 4)
     const arrows = await svg.locator('.arrow polygon').all()
     assert.equal(arrows.length, 3)
-    const edges = []
-    for (const polygon of arrows) {
-      const [[x, y]] = parse(await polygon.getAttribute('points'))
-      const edge = corners.findIndex(([ax, ay], i) => {
-        const [bx, by] = corners[(i + 1) % 4]
-        const length = Math.hypot(bx - ax, by - ay)
-        return Math.abs(Math.hypot(x - ax, y - ay) + Math.hypot(x - bx, y - by) - length) < 1e-6
-      })
-      assert.ok(edge >= 0, 'each completed row should touch the projected rectangle')
-      edges.push(edge)
-    }
-    assert.equal(edges[1], edges[2])
-    assert.notEqual(edges[0], edges[1])
     await click('Explore matrix')
     await page.locator('.editor').waitFor()
     await capture('editor')
     await click('View')
-    assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+    // The editor and player have different viewport sizes. Compare shape up to scale and translation.
+    const relative = (quad) => {
+      const size = Math.hypot(quad[1][0] - quad[0][0], quad[1][1] - quad[0][1])
+      return quad.map(([x, y]) => [(x - quad[0][0]) / size, (y - quad[0][1]) / size])
+    }
+    const adjusted = relative(parse(await points()))
+    relative(corners).forEach(([x, y], i) =>
+      assert.ok(Math.hypot(adjusted[i][0] - x, adjusted[i][1] - y) < 1e-6),
+    )
     await page.goto(allRows)
     await page.locator('.grab-tip').nth(2).waitFor()
     await page.mouse.move(2, 2)
@@ -142,7 +134,30 @@ try {
     const dx = origin.x + origin.width / 2 - x,
       dy = origin.y + origin.height / 2 - y
     assert.equal((await points()).split(' ').length, 4)
+    const undoTip = async () => {
+      await page.keyboard.press('Control+z')
+      await page.waitForFunction(() => {
+        const panel = document.querySelector(
+          'svg.plot g.context[mask] polygon:not(.vector-span-box polygon)',
+        )
+        return panel && panel.getBBox().width > 20
+      })
+    }
+    for (const modifier of ['', 'Shift']) {
+      await page.mouse.move(x, y)
+      if (modifier) await page.keyboard.down(modifier)
+      await page.mouse.down()
+      await page.mouse.move(x - 65, y + 45, { steps: 6 })
+      const volume = svg.locator('.vector-span-box')
+      assert.equal(await volume.count(), 1, 'reduced motion shows the new rank during drag')
+      await page.mouse.up()
+      await volume.waitFor()
+      if (modifier) await page.keyboard.up(modifier)
+      assert.equal(await volume.count(), 1, 'a free tip drag can leave the plane')
+      await undoTip()
+    }
     await page.mouse.move(x, y)
+    await page.keyboard.down('Alt')
     await page.mouse.down()
     const move = (fraction) => page.mouse.move(x + dx * fraction, y + dy * fraction, { steps: 6 })
     const outline = parse(await points())
@@ -155,10 +170,11 @@ try {
     await move(0.1)
     assert.ok(await hasSameBounds())
     await move(-0.2)
-    assert.ok(!(await hasSameBounds()), 'an outward drag must extend the rectangle before release')
+    assert.ok(await hasSameBounds(), 'moving a tip beyond the edge cannot expand the plane')
     await move(0.1)
     assert.ok(await hasSameBounds())
     await page.mouse.up()
+    await page.keyboard.up('Alt')
     assert.equal(parse(await points()).length, 4)
     // Drag close to the first shaft, deliberately missing its centreline.
     const center = async (target) => {
@@ -177,22 +193,20 @@ try {
       if (bypass) await page.keyboard.down('Shift')
       await page.mouse.down()
       await page.mouse.move(ox + 0.65 * (tx - ox), oy + 0.65 * (ty - oy) + 4, { steps: 10 })
-      if (!bypass) assert.match(await page.locator('.guide').innerText(), /Parallel/)
+      if (!bypass) {
+        assert.equal(await page.locator('.guide').innerText(), 'Parallel')
+        assert.ok((await distanceToLine()) < 0.01, 'lock to the actual line before release')
+      }
       await page.mouse.up()
       if (bypass) await page.keyboard.up('Shift')
     }
     await nearLine(true)
     assert.ok((await distanceToLine()) > 2)
-    await page.mouse.move(...(await center(third)))
-    await page.mouse.down()
-    await page.mouse.move(x, y, { steps: 8 })
-    await page.mouse.up()
+    await undoTip()
     await nearLine(false)
     assert.ok((await distanceToLine()) < 0.01)
-    await page.mouse.move(...(await center(third)))
-    await page.mouse.down()
-    await page.mouse.move(x, y, { steps: 8 })
-    await page.mouse.up()
+    // A free drag back to the same screen pixel can have a different depth.
+    await undoTip()
     await third.click()
     const handle = page.locator('.handle[data-axis="x"] path:last-child')
     await handle.waitFor()
@@ -202,14 +216,77 @@ try {
     await page.mouse.move(hx, hy)
     await page.mouse.down()
     await page.mouse.move(hx + 45, hy, { steps: 5 })
+    assert.equal(await panel.count(), 0)
+    assert.equal(await svg.locator('.vector-span-box').count(), 1)
     await page.mouse.up()
+    await svg.locator('.vector-span-box').waitFor()
+    assert.equal(await panel.count(), 0)
     await click('Matrix')
     await page.locator('.editor').waitFor()
     assert.equal(await page.locator('.rank').textContent(), 'Rank 3')
+    assert.equal(await svg.locator('.vector-span-box').count(), 1)
+    await undoTip()
+    assert.equal(await svg.locator('.vector-span-box').count(), 0)
     assert.deepEqual(errors, [])
     console.log(width, 'passed')
     await page.close()
   }
+  // Keep the pointer down through a reversal and a full transition in both plots.
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+    reducedMotion: 'no-preference',
+  })
+  page.setDefaultTimeout(4500)
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.goto(base + shareHash({ ...state, a: rows, plot: 'Both' }))
+  const plots = page.locator('svg.plot')
+  const target = plots.first().locator('.grab-tip').nth(2)
+  await target.waitFor()
+  await page.getByRole('button', { name: 'Matrix', exact: true }).click()
+  await page.clock.pauseAt(now + 10000)
+  const tip = await target.boundingBox()
+  const x = tip.x + tip.width / 2,
+    y = tip.y + tip.height / 2
+  const boxes = page.locator('.vector-span-box'),
+    motion = page.locator('.rank-motion')
+  const rank = () => page.locator('.rank').textContent()
+  const oldColumns = await plots.last().getAttribute('aria-label')
+  await page.keyboard.down('Shift')
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  const away = () => page.mouse.move(x + 55, y + 70, { steps: 4 })
+  const movingBoxes = page.locator('.rank-motion .vector-span-box')
+  await away()
+  await page.clock.runFor(160)
+  assert.equal(await rank(), 'Rank 3')
+  assert.notEqual(await plots.last().getAttribute('aria-label'), oldColumns)
+  assert.equal(await movingBoxes.count(), 2)
+  await page.mouse.move(x, y)
+  await page.clock.runFor(64)
+  assert.equal(await rank(), 'Rank 2')
+  assert.equal(await movingBoxes.count(), 2)
+  await page.clock.runFor(140)
+  assert.equal(await motion.count(), 0, 'a reversal only retraces the distance travelled')
+  assert.equal(await boxes.count(), 0)
+  await away()
+  await page.clock.runFor(340)
+  if (process.env.PREVIEW_DIR) await page.screenshot({ path: process.env.PREVIEW_DIR + '/mid-drag.png' })
+  await page.mouse.move(x + 85, y + 90, { steps: 4 })
+  await page.clock.runFor(400)
+  assert.equal(await motion.count(), 0, 'moving within the same rank must not restart the transition')
+  assert.equal(await boxes.count(), 2)
+  await page.keyboard.up('Shift')
+  await page.mouse.move(x, y)
+  await page.clock.runFor(340)
+  assert.equal(await rank(), 'Rank 2')
+  assert.equal(await movingBoxes.count(), 2)
+  await page.mouse.up()
+  await page.clock.runFor(400)
+  assert.equal(await motion.count(), 0, 'release must not restart the transition')
+  assert.equal(await boxes.count(), 0)
+  await page.close()
+  console.log('Both plots animate and reverse during the drag, with no replay on release')
 } finally {
   await browser.close()
 }

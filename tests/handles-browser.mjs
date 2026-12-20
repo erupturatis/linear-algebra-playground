@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
-import { readShare } from '../src/share.ts'
+import { readShare, shareHash } from '../src/share.ts'
 const base = process.env.URL || 'http://127.0.0.1:5173/'
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
@@ -86,6 +86,66 @@ try {
       assert.deepEqual(undone.a, initial)
       assert.deepEqual(undone.x, [2, 1])
     }
+    // Move only X until the second row is exactly 3/4 of the first.
+    // Aim a few pixels off the line, between grid ticks.
+    const setup = {
+      ...(await state()),
+      plot: 'Rows',
+      a: [
+        [1, 2],
+        [-1, 1.5],
+      ],
+      multiply: false,
+      example: null,
+      fixedRange: 3,
+    }
+    await page.goto(base + shareHash(setup))
+    const row = page.locator('[data-target="r₂"] .grab-tip')
+    const plot = page.locator('svg.plot')
+    await page.waitForFunction(() => document.querySelectorAll('svg.plot').length === 1)
+    if (touch) await row.tap()
+    else await row.hover()
+    const { x, y } = await plot.locator('.handle[data-axis=x] path:last-child').evaluate((el) => {
+      const p = el.getPointAtLength(el.getTotalLength() * 0.48).matrixTransform(el.getScreenCTM())
+      return { x: p.x, y: p.y }
+    })
+    const bounds = await plot.boundingBox()
+    const tipBounds = await row.boundingBox()
+    const unit = bounds.x + bounds.width / 2 - tipBounds.x - tipBounds.width / 2
+    const end = x + unit * 1.75 + 3
+    async function checkHeld() {
+      await page.waitForFunction(() =>
+        document.querySelector('svg.plot')?.getAttribute('aria-label')?.includes('0.75, 1.5'),
+      )
+      assert.equal(await plot.locator('.vector-span-line').count(), 1)
+      assert.equal(await plot.locator('g.context polygon').count(), 0)
+    }
+    if (touch) {
+      for (const [type, px] of [
+        ['touchStart', x],
+        ['touchMove', end],
+        ['touchEnd', end],
+      ]) {
+        if (type === 'touchEnd') await checkHeld()
+        await client.send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: type === 'touchEnd' ? [] : [{ x: px, y }],
+        })
+      }
+    } else {
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(end, y, { steps: 6 })
+      await checkHeld()
+      await page.mouse.up()
+    }
+    await plot.locator('.vector-span-line').waitFor()
+    assert.deepEqual((await state()).a, [
+      [1, 2],
+      [0.75, 1.5],
+    ])
+    await page.keyboard.press('Control+z')
+    assert.deepEqual((await state()).a, setup.a)
     assert.deepEqual(await page.evaluate(() => window.errors), [])
     console.log(touch ? 'Touch' : 'Mouse', 'passed X/Y handles, diagonal drag and undo')
     await page.close()

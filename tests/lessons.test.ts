@@ -22,6 +22,7 @@ test('all lessons resume at the same moment and export editable values at full p
         state.x.map((v) => v + 0),
       )
       assert.equal(restored.plot, state.plot)
+      assert.equal(!!restored.hideNull, !!state.hideNull)
       assert.equal(!!restored.trace, !!state.trace)
       state.cams.forEach((cam, i) => {
         const other = restored.cams[i]

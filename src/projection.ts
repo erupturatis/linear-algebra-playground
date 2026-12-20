@@ -1,16 +1,4 @@
-import {
-  add,
-  cameraAxes,
-  dot,
-  eye,
-  norm,
-  scale,
-  span,
-  sub,
-  unit,
-  type Matrix,
-  type Vec,
-} from './math.ts'
+import { add, cameraAxes, dot, eye, norm, scale, sub, unit, type Matrix, type Vec } from './math.ts'
 
 const degrees = Math.PI / 180
 export const homeView = { angle: 189 * degrees, tilt: 40 * degrees, zoom: 1 }
@@ -167,32 +155,94 @@ export function projection3D(cam: View, size: number, shortSide: number) {
   }
 }
 
-// The plane fixes the grid directions. Every vector can extend either edge
-// without rotating the grid when a different vector becomes the longest.
-export function spanPatch(vectors: Matrix, rank: number, spacing?: number) {
-  if (rank !== 1 && rank !== 2) return null
-  const longest = vectors.reduce((a, b) => (norm(a) >= norm(b) ? a : b))
-  const radius = norm(longest)
-  if (!radius) return null
-  if (rank === 1) return { line: longest, corners: [longest, scale(longest, -1)] }
+// A finite window on an unbounded space. Its size depends only on the
+// camera. Changing generators within the same span leaves it in place.
+export type SpanBoxGeometry = { axes: Matrix; radii: Vec }
+export type SpanShape = { corners: Matrix; line?: Vec; grid?: Matrix[]; box?: SpanBoxGeometry }
 
-  const basis = span(vectors)
-  if (basis.length < 2) return null
+const cross3 = (a: Vec, b: Vec) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+]
+const cubeScale = 0.68
+export const gridHalfCount = 5
+
+function boxShape(axes: Matrix, radii: Vec) {
+  const [u, v, w] = axes.map((a, i) => scale(a, radii[i]))
+  const corners = [scale(w, -1), w].flatMap((c) => [
+    sub(sub(c, u), v),
+    sub(add(c, u), v),
+    add(add(c, u), v),
+    add(sub(c, u), v),
+  ])
+  return { corners, box: { axes, radii } }
+}
+
+// The same cube has 24 equivalent orientations. Choose the one that turns
+// least from the square. A different ordering of the rows must not spin it.
+export function extrudePlane(plane: Matrix, radius: number, amount: number) {
+  const [u, v] = planeAxes(plane)
+  const n = cross3(u, v)
+  const world = eye(3)
+  let score = -Infinity
+  let frame: Matrix = []
+  let thickness = 0
+  for (let k = 0; k < 3; k++) {
+    const i = (k + 1) % 3,
+      j = (k + 2) % 3
+    for (const a of [u, v])
+      for (const sign of [-1, 1])
+        for (const face of [-1, 1]) {
+          const x = scale(a, sign),
+            z = scale(n, face),
+            y = cross3(z, x)
+          // Maximizing the trace minimizes the angle of a proper rotation.
+          const candidate = x[i] + y[j] + z[k]
+          if (candidate <= score + 1e-10) continue
+          score = candidate
+          frame[i] = x
+          frame[j] = y
+          frame[k] = z
+          thickness = k
+        }
+  }
+  // Rodrigues rotation keeps all faces rectangular. Grow in the original
+  // normal direction first, then settle the box onto the world axes.
+  const [a, b, c] = frame
+  const axis = unit([b[2] - c[1], c[0] - a[2], a[1] - b[0]])
+  const angle = Math.acos(Math.min(1, (score - 1) / 2)) * (1 - amount * amount * (2 - amount))
+  const cos = Math.cos(angle),
+    sin = Math.sin(angle)
+  const axes = world.map((e) =>
+    add(add(scale(e, cos), scale(cross3(axis, e), sin)), scale(axis, dot(axis, e) * (1 - cos))),
+  )
+  const halfSide = radius * (1 - (1 - cubeScale) * amount)
+  const radii = [halfSide, halfSide, halfSide]
+  radii[thickness] = radius * cubeScale * amount
+  return { ...boxShape(axes, radii), thickness, amount }
+}
+
+export function fixedSpan(basis: Matrix, radius: number, flatStep?: number): SpanShape | null {
+  if (!basis.length) return null
+  if (basis.length === 1) {
+    const line = scale(unit(basis[0]), radius * 1.14)
+    return { line, corners: [line, scale(line, -1)] }
+  }
+  if (basis.length === 3) {
+    return boxShape(eye(3), Array(3).fill(radius * cubeScale))
+  }
   const [u, v] = planeAxes(basis)
-  const extent = (axis: Vec) => Math.max(...vectors.map((p) => Math.abs(dot(axis, p))))
-  const w = extent(u),
-    h = extent(v)
   const at = (i: number, j: number) => add(scale(u, i), scale(v, j))
-  const corners = [at(-w, -h), at(w, -h), at(w, h), at(-w, h)]
-
-  // Uncover more of a fixed lattice as the rectangle grows.
+  const corners = [at(-radius, -radius), at(radius, -radius), at(radius, radius), at(-radius, radius)]
   const grid: Matrix[] = []
-  const step = Math.max(spacing ?? radius / 6, radius / 48)
-  const nx = Math.floor(w / step),
-    ny = Math.floor(h / step)
-  for (let i = -nx; i <= nx; i++) grid.push([at(i * step, -h), at(i * step, h)])
-  for (let j = -ny; j <= ny; j++) grid.push([at(-w, j * step), at(w, j * step)])
-  return { line: null, corners, grid }
+  const step = flatStep ?? radius / gridHalfCount
+  const count = flatStep ? Math.floor(radius / step) : gridHalfCount
+  for (let i = -count; i <= count; i++) {
+    const t = i * step
+    grid.push([at(t, -radius), at(t, radius)], [at(-radius, t), at(radius, t)])
+  }
+  return { corners, grid }
 }
 
 // Clip the rear half of a normal to the projected convex polygon.

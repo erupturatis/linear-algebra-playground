@@ -125,7 +125,7 @@ export function motionAt(name: Motion, t: number): PlaygroundFrame {
   }
 }
 
-// The blue square is the fixed target plane z=x+y, even at rank one.
+// The image lies in z=x+y and loses its second direction at collapse.
 // Its orthonormal coordinates coincide with the two sets of grid lines.
 const u = unit([1, 0, 1])
 const v = unit([-1, 2, 1])
@@ -153,7 +153,6 @@ export function circleTrace(a: Matrix, x: Vec, fraction = 1) {
   })
   return [inputs, inputs.map((p) => product(a, p))]
 }
-export const referencePlane = [u, v]
 
 // On z = x + y, c1 and c2 form a basis for the column space.
 const sideTilt = (11 * Math.PI) / 180

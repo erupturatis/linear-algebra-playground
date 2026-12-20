@@ -129,13 +129,35 @@ test('axis handles snap to visible ticks without changing fractional coordinates
   close(snap([0.506, 1.5012], [], 0.06, -1, 0.5).value, [0.5, 1.5])
 })
 const screen = (v: Vec) => [100 * v[0], 100 * v[1]]
-test('large depth changes stay previews, small corrections snap immediately', () => {
-  const deep = freeDrag3D([1.98, 2.01, 1], [a[0]], screen, 100, false)
-  assert.ok(deep.preview)
-  close(deep.hit.value, [2, 2, 0])
-  const near = freeDrag3D([1.98, 2.01, 0.01], [a[0]], screen, 100, false)
-  assert.equal(near.preview, false)
-  close(near.hit.value, [2, 2, 0])
+test('3D alignment applies equally at near and far depths', () => {
+  for (const z of [1, 0.01]) {
+    const hit = freeDrag3D([1.98, 2.01, z], [a[0]], screen, 100)
+    assert.equal(hit.label, 'Parallel')
+    close(hit.value, [2, 2, 0])
+  }
+})
+test('3D handles reach between ticks and only change one coordinate', () => {
+  const rows = [
+    [1, 0, 1],
+    [0, 1, 1],
+  ]
+  const hit = snap([0.24, 0.52, 0.79], rows, 0.05, 2)
+  assert.equal(hit.label, 'In plane')
+  close(hit.value, [0.24, 0.52, 0.76])
+  check([...rows, hit.value], 2)
+  const parallel = snap([0.24, 0.48, 0.74], [[1, 2, 3]], 0.05, 2)
+  assert.equal(parallel.label, 'Parallel')
+  close(parallel.value, [0.24, 0.48, 0.72])
+  const perp = snap([0.24, 0.48, -0.75], [[1, 1, 1]], 0.05, 2)
+  assert.equal(perp.label, 'Perpendicular')
+  close(perp.value, [0.24, 0.48, -0.72])
+})
+test('only the held screen line gets extra release tolerance', () => {
+  const row = [1, 1, 0]
+  const pointer = [1, 1.17, 0]
+  assert.equal(screenSnap(pointer, [row], screen, 10), null)
+  assert.equal(screenSnap(pointer, [row], screen, 10, undefined, undefined, row)?.label, 'Parallel')
+  assert.equal(screenSnap(pointer, [row], screen, 10, undefined, undefined, [0, 1, 0]), null)
 })
 test('overlapping screen lines favor closer depth and ignore nearly end-on vectors', () => {
   const r = [1, 1, 1]
@@ -210,7 +232,7 @@ test('planar drags allow precise alignment without snapping to a different plane
     [0, 1, 1],
   ]
   const normal = unit([1, 1, -1])
-  const drag = (v: number[]) => freeDrag3D(v, others, screen, 100, false, 1, undefined, normal).hit
+  const drag = (v: number[]) => freeDrag3D(v, others, screen, 100, 10, undefined, normal)
   const aligned = drag([1.51, 0.03, 1.54])
   assert.equal(aligned.label, 'Parallel')
   close(aligned.value, [1.5, 0, 1.5])
@@ -225,11 +247,31 @@ test('planar drags allow precise alignment without snapping to a different plane
     ],
     screen,
     100,
-    false,
-    1,
+    10,
     undefined,
     normal,
-  ).hit
+  )
   assert.notEqual(offAxis.label, 'Axis')
   assert.ok(Math.abs(dot(offAxis.value, normal)) < 1e-10)
+})
+
+test('2D handles can hit exact lines between ticks while preserving the other coordinate', () => {
+  const x = snap([0.85, 1.71], [[1, 2]], 0.04, 0)
+  assert.equal(x.label, 'Parallel')
+  assert.equal(x.value[1], 1.71)
+  check([[1, 2], x.value], 1)
+  const y = snap([1.37, -0.69], [[1, 2]], 0.04, 1)
+  assert.equal(y.label, 'Perpendicular')
+  assert.equal(y.value[0], 1.37)
+  assert.equal(dot(y.value, [1, 2]), 0)
+  assert.deepEqual(snap([0.85, 1.71], [[1, 2]], 0, 0).value, [0.85, 1.71])
+  assert.deepEqual(snap([0.85, 1.71], [[0, 0]], 0.04, 0).value, [0.85, 1.71])
+})
+
+test('in 2D the closest line can beat a nearby grid point without breaking exact grid hits', () => {
+  const hit = snap([1.02, 0.986], [[1.02, 0.985]], 0.08)
+  assert.equal(hit.label, 'Parallel')
+  check([[1.02, 0.985], hit.value], 1)
+  assert.deepEqual(snap([0.98, 1.99], [[1, 2]], 0.08).value, [1, 2])
+  assert.deepEqual(snap([0.51, 1.49], [], 0.06, 0, 0.5).value, [0.5, 1.49])
 })

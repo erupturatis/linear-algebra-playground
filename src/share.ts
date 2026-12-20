@@ -5,7 +5,7 @@ import type { Matrix, Vec } from './math'
 
 export type SceneState = {
   trace?: boolean
-  followVectors?: boolean
+  hideNull?: boolean
   a: Matrix
   x: Vec
   example: Example | null
@@ -32,8 +32,9 @@ export function shareHash(state: SceneState) {
     ...(sceneScale && sceneScale !== 1 ? [sceneScale] : []),
   ])
   const data = [a, x, mode, fixedRange, plot, swapped, ratio, cameras, example?.name ?? null]
-  if (state.trace) data.push(!!state.followVectors, true)
-  else if (state.followVectors) data.push(true)
+  // Retain the reserved style slot in v1 so older links still load.
+  if (state.hideNull) data.push(false, !!state.trace, true)
+  else if (state.trace) data.push(false, true)
   return prefix + btoa(JSON.stringify(data)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
 }
 
@@ -61,8 +62,17 @@ export function readShare(hash: string): SceneState | null {
       !Array.isArray(data) ||
       !(
         data.length === 9 ||
-        (data.length === 10 && data[9] === true) ||
-        (data.length === 11 && typeof data[9] === 'boolean' && data[10] === true)
+        (data.length === 10 && typeof data[9] === 'boolean') ||
+        (data.length === 11 && typeof data[9] === 'boolean' && data[10] === true) ||
+        (data.length === 12 &&
+          typeof data[9] === 'boolean' &&
+          typeof data[10] === 'boolean' &&
+          data[11] === true) ||
+        (data.length === 13 &&
+          data[9] === false &&
+          typeof data[10] === 'boolean' &&
+          typeof data[11] === 'boolean' &&
+          data[12] === true)
       )
     )
       return null
@@ -89,7 +99,7 @@ export function readShare(hash: string): SceneState | null {
     if (mode === 'projection' && example?.layer !== 'projection') return null
     return {
       ...(data[10] ? { trace: true } : {}),
-      ...(data[9] ? { followVectors: true } : {}),
+      ...(data[11] ? { hideNull: true } : {}),
       a,
       x,
       example,

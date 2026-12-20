@@ -1,6 +1,7 @@
 // Run against the local Astro development site. Set PREVIEW_DIR to keep screenshots.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
+import { examples } from '../src/presets.ts'
 import { chromium } from 'playwright-core'
 
 const dir = process.env.PREVIEW_DIR
@@ -86,7 +87,7 @@ try {
         const nav = document.querySelector('.lab-navigation').getBoundingClientRect()
         const tools = document.querySelector('.toolbar').getBoundingClientRect()
         const actions = document.querySelector('.drawer-actions').getBoundingClientRect()
-        if (!document.querySelector('.credit-home').offsetWidth) problems.push('missing website link')
+        if (document.querySelector('.credit-home')) problems.push('unexpected home icon')
         if (tools.left - nav.right < 8 || actions.left - tools.right < 8)
           problems.push('insufficient spacing between controls')
         if (Math.abs(tools.left + tools.width / 2 - innerWidth / 2) > 1)
@@ -161,7 +162,7 @@ try {
         assert.deepEqual(await plotBounds(), initial, width + ' ' + name + ' shifted plots')
         if (width === 390) await snap('mobile-' + name.split(' ')[0])
         if (name === 'Matrix') await button(name).click()
-        else await page.mouse.click(10, 87)
+        else await page.mouse.click(Math.max(1, panel.x - 4), 87)
         assert.equal(await button(name).getAttribute('aria-expanded'), 'false')
       }
     }
@@ -198,6 +199,16 @@ try {
     await button(name).click()
     await page.locator('.editor:not([hidden]), .toolbar .popup').waitFor()
     assert.deepEqual(await plotBounds(), initialBounds, name + ' moved the plots')
+    if (name === 'Examples') {
+      assert.equal(await page.locator('.examples section').count(), 4)
+      assert.equal(await page.locator('.examples button').count(), examples.length)
+      assert.equal(await page.locator('.examples').getByText('Animations').count(), 0)
+    }
+    if (name === 'View') {
+      assert.equal(await page.locator('.plot-switch button[aria-current]').count(), 2)
+      assert.equal(await page.locator('.view-toggles button[aria-pressed]').count(), 3)
+      assert.equal(await page.locator('.space-styles').count(), 0)
+    }
     await snap('desktop-' + name.split(' ')[0])
     if (name === 'Matrix') await page.keyboard.press('Escape')
     else await page.mouse.click(100, 440)
@@ -253,9 +264,10 @@ try {
   assert.deepEqual(await page.evaluate(() => window.metrics), ['playground:interact', 'playground:copy'])
   const expected = await poly.getAttribute('points')
   await page.goto(url + '?reload=1' + new URL(hashURL).hash)
-  await poly.waitFor()
+  // The initial two plots both have grids until the shared view is restored.
   await page.waitForFunction(
     (points) =>
+      document.querySelectorAll('svg.plot').length === 1 &&
       document.querySelector('svg.plot g.context[mask] polygon')?.getAttribute('points') === points,
     expected,
   )
@@ -271,7 +283,7 @@ try {
   await page.locator('[data-fullscreen=true] .drawer-bar').waitFor()
   assert.equal(await page.locator('.lab-credit').count(), 0)
   await page.keyboard.press('c')
-  assert.equal(await page.locator('.lab-credit a').count(), 4)
+  assert.equal(await page.locator('.lab-credit a').count(), 3)
   await button('Share').waitFor()
   await button('Exit fullscreen').click()
   const phone = await browser.newPage({

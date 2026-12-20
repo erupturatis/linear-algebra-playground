@@ -41,7 +41,6 @@ try {
         }),
       )
       assert.deepEqual(links, [
-        url.includes('linear-algebra/') ? new URL('/', url).href : 'https://eugenbarbulescu.com/',
         'https://x.com/Erupturatis_',
         'https://www.youtube.com/@Erupturatis',
         'https://github.com/erupturatis/linear-algebra-playground',
@@ -115,8 +114,7 @@ try {
     await page.locator('[data-fullscreen=true]').waitFor({ state: 'attached' })
     await page.keyboard.press('c')
     await checkLinks()
-    await click('Examples')
-    await click('Rows to columns')
+    await visit('matrix-action', 26)
     await slider.waitFor()
     await page.locator('[data-fullscreen=true]').waitFor({ state: 'attached' })
     await checkLinks()

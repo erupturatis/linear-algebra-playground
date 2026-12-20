@@ -8,7 +8,7 @@ import {
   dot,
   equalVectorIndices,
   spaces,
-  snapStrength,
+  snapPixels,
   norm,
   transpose,
   plotRange,
@@ -93,8 +93,7 @@ test('a gesture records only one undo and a new gesture branches history', () =>
   assert.equal(h.step(7, true), undefined)
   assert.equal(h.step(7, false), 4)
 })
-test('small deliberate nudges bypass snapping and longer drags reach full strength', () => {
-  assert.equal(snapStrength(6), 0)
-  assert.equal(snapStrength(15), 0.5)
-  assert.equal(snapStrength(35), 1)
+test('snap acquisition uses a full pixel band from the first drag event', () => {
+  assert.equal(snapPixels(false), 10)
+  assert.equal(snapPixels(true), 14)
 })

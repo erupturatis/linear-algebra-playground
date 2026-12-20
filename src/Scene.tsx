@@ -1,5 +1,14 @@
-import { spanPatch, coveredFraction, projection3D, niceStep } from './projection'
+import { useRankMotion } from './useRankMotion'
+import {
+  extrudePlane,
+  fixedSpan,
+  type SpanShape,
+  coveredFraction,
+  projection3D,
+  niceStep,
+} from './projection'
 import type { RowSpanFrame, ActionFrame } from './rowSpan'
+import { faceShade, SpanBox } from './SpanBox'
 import { DepthAxes } from './DepthAxes'
 import {
   useEffectEvent,
@@ -24,8 +33,9 @@ import {
   scale,
   snap,
   freeDrag3D,
+  freeSnapRadius,
   equalVectorIndices,
-  snapStrength,
+  snapPixels,
   sub,
   unit,
   zero,
@@ -39,7 +49,9 @@ import type { AutoOrbit } from './useAutoOrbit'
 type Props = {
   construction?: { draw: number[]; support: number }
   path?: Matrix
-  followVectors?: boolean
+  liveBasis?: Matrix
+  animateRank?: boolean
+  hideNull?: boolean
   lesson?: RowSpanFrame | ActionFrame
   side: number
   projection: boolean
@@ -78,7 +90,7 @@ type Drag = {
   size: number
   moved: boolean
   planeNormal?: Vec
-  pending?: Vec
+  leavingPlane?: Vec
   raw?: Vec
 }
 const blue = '#8fa8ff',
@@ -92,7 +104,9 @@ const perp = (v: Vec) => [-v[1], v[0]]
 export function Scene({
   construction,
   path,
-  followVectors = false,
+  liveBasis,
+  animateRank = false,
+  hideNull = false,
   lesson,
   side,
   projection,
@@ -207,7 +221,7 @@ export function Scene({
     orbit = d === 3
   const gridMargin = orbit ? (size[2] ?? 0) : 0
   const original = left ? x : b
-  const projectedX = left && projection ? project(x, basis) : null
+  const projectedX = left && projection ? project(x, liveBasis ?? basis) : null
   const list = vectors
   const terms = left ? eye(d) : vectors
   const sums = mapping ? chain(terms, x) : []
@@ -216,12 +230,11 @@ export function Scene({
   const [right, down, towardEye] = cameraAxes(d, cam)
   // Use the same fixed world range in both plots.
   const sceneScale = orbit ? (cam.sceneScale ?? 1) : 1
+  // Scale the 3D strokes with the plot, independently of zoom, labels and hit areas.
+  // The phone and square stages are 432 and 720 CSS pixels across.
+  const strokeScale = orbit ? clamp(Math.min(w, h) / 720, 0.6, 1) : 1
   const shortSide = Math.min(w, h) * sceneScale
   const radius = d === 1 ? w * 0.395 : shortSide * 0.395
-  const patch =
-    followVectors && d >= 2 && visible[0]
-      ? spanPatch(list, basis.length, fixedRange / (cam.zoom * 9))
-      : null
   const displayed = [
     ...list,
     ...sums,
@@ -232,9 +245,29 @@ export function Scene({
   // Keep the grid interval stable as the drawer changes the available height.
   const gridScale = ((0.395 * Math.min(w, window.innerHeight)) / fixedRange) * cam.zoom
   const camera = orbit ? projection3D(cam, s, shortSide) : null
-  // Keep the 3D grid and ticks in sync across devices and capture sizes.
-  const step = camera?.step ?? niceStep(40 / gridScale),
+  // Show unit steps while there's room for them on a phone. Match the
+  // grid, coordinate ticks and drag targets at every zoom.
+  const step = camera?.step ?? (d === 2 && s < 40 ? niceStep(20 / s) : niceStep(40 / gridScale)),
     distance = ((d === 1 ? w : shortSide) * 0.51) / s
+  const fixedRadius = camera?.halfEdge ?? ((d === 1 ? w : shortSide) * 0.345) / s
+  const fixed = (space: Matrix) => fixedSpan(space, fixedRadius, d === 2 ? step : undefined)
+  const motion = useRankMotion(basis, complement, animateRank)
+  // Follow one rectangular solid in both directions. Keep its two faces
+  // attached to the same four grid corners throughout the extrusion.
+  const scripted = lesson && 'extrusion' in lesson ? lesson.extrusion : null
+  const sheet =
+    scripted?.planes[side] ??
+    (motion && orbit && basis.length + motion.from.basis.length === 5
+      ? basis.length === 2
+        ? { basis, complement }
+        : motion.from
+      : null)
+  const amount =
+    scripted?.amount ?? (motion ? (basis.length === 3 ? motion.progress : 1 - motion.progress) : 0)
+  const extrusion = sheet ? extrudePlane(sheet.basis, fixedRadius, amount) : null
+  const volume = extrusion?.amount ?? (basis.length === 3 ? 1 : 0)
+  const patch = fixed(sheet?.basis ?? basis)
+  const nullPatch = visible[1] ? fixed(complement) : null
   const count = Math.ceil(Math.hypot(w, h) / s / step)
   const delta = camera?.project ?? ((v: Vec) => [s * dot(v, right), s * dot(v, down)])
   const point = (v: Vec) => add(o, delta(v))
@@ -259,17 +292,16 @@ export function Scene({
     if (e.button !== 0 || !e.isPrimary) return
     e.stopPropagation()
     scene.current!.setPointerCapture(e.pointerId)
+    const startPlane =
+      orbit && i >= 0 && lock < 0 && list.length === 3 && basis.length === 2 ? complement[0] : undefined
     drag.current = {
       index: i,
       lock,
       start: offset(e),
       original: i === -1 ? x : list[i],
-      // A third unconstrained 3D vector would immediately leave the span.
-      // Keep direct drags in the plane. Axis handles remain fully editable.
-      planeNormal:
-        followVectors && orbit && i >= 0 && lock < 0 && list.length === 3 && basis.length === 2
-          ? complement[0]
-          : undefined,
+      // Only an explicit Option/Alt drag constrains a tip to the span.
+      planeNormal: e.altKey ? startPlane : undefined,
+      leavingPlane: e.altKey ? undefined : startPlane,
       camera: cam,
       size: s,
       moved: false,
@@ -328,34 +360,36 @@ export function Scene({
       : s
     const next = add(g.original, v)
     const others = vectors.filter((_, k) => k !== i)
-    const strength = snapStrength(norm(diff))
-    const snapping = !e.shiftKey && strength > 0
-    const { hit, preview } =
-      orbit && snapping && lock < 0
+    const pixels = snapPixels(e.pointerType === 'touch')
+    const snapRadius =
+      d === 2 ? Math.min(pixels / s, step * 0.35) : freeSnapRadius(Math.max(1, sensitivity), pixels)
+    // Let a free drag break away from the original plane. Once outside
+    // the capture band, a return can align exactly with the plane again.
+    if (g.leavingPlane && Math.abs(dot(next, g.leavingPlane)) > snapRadius) g.leavingPlane = undefined
+    const candidate = e.shiftKey
+      ? { value: next, label: '', guide: null }
+      : orbit && lock < 0
         ? freeDrag3D(
             next,
             others,
             delta,
             sensitivity,
-            guide?.label === 'Parallel' || guide?.label === 'Axis',
-            strength,
+            pixels,
             camera?.rayParameter,
             g.planeNormal,
+            guide?.label === 'Parallel' || guide?.label === 'Axis'
+              ? (guide.guide ?? undefined)
+              : undefined,
+            step,
           )
-        : {
-            hit: snap(
-              next,
-              others,
-              snapping ? strength * Math.min(9 / Math.max(1, sensitivity), 0.23) : 0,
-              lock,
-              Math.min(step, 1),
-            ),
-            preview: false,
-          }
+        : snap(next, others, snapRadius, lock, step)
+    const hit =
+      g.leavingPlane && candidate.label === 'In plane'
+        ? { value: next, label: '', guide: null }
+        : candidate
     g.raw = next
-    g.pending = preview ? hit.value : undefined
     setGuide(hit.label ? hit : g.planeNormal ? { ...hit, label: 'In plane' } : null)
-    const value = preview ? next : hit.value
+    const value = hit.value
     change(i, value)
     const changed = changedCoordinates(g.original, value)
     const difference = sub(value, g.original)
@@ -370,10 +404,7 @@ export function Scene({
     const g = drag.current
     if (!g) return
     const i = g.index
-    if (g.moved && i !== -2 && e.type !== 'pointercancel') {
-      if (e.shiftKey && g.raw) change(i, g.raw)
-      else if (g.pending) change(i, g.pending)
-    }
+    if (g.moved && i !== -2 && e.type === 'pointerup' && e.shiftKey && g.raw) change(i, g.raw)
     if (!g.moved && e.type !== 'pointercancel') {
       if (i === -2) {
         pin(null)
@@ -512,7 +543,7 @@ export function Scene({
             const dy = (tw === 6 ? inset + 5 : fontSize + 2) - Math.abs(py - ty)
             if (dx > 0 && dy > 0) penalty += 10 + Math.min(dx, dy) * 2
           }
-          // Keep the text clear of arrow shafts and the fitted outline.
+          // Keep the text clear of arrow shafts and the plane outline.
           for (const [[sx, sy], [dx, dy]] of obstacles) {
             const t = clamp(((px - sx) * dx + (py - sy) * dy) / (dx * dx + dy * dy || 1), 0, 1)
             const gap = Math.hypot((px - sx - t * dx) / (width / 2 + 3), (py - sy - t * dy) / inset)
@@ -581,84 +612,111 @@ export function Scene({
   // The line and plane can switch roles when the rank changes. Only shade
   // the pair when both subspaces are visible in the same 3D view.
   const paired =
-    orbit &&
-    visible[0] &&
-    (visible[1] || !!lesson?.plane || !!patch?.grid) &&
-    basis.length + complement.length === 3 &&
-    basis.length > 0 &&
-    complement.length > 0
-  const normal = basis.length === 1 ? basis[0] : complement[0]
+    !!sheet ||
+    (orbit &&
+      visible[0] &&
+      (visible[1] || !!patch?.grid) &&
+      basis.length + complement.length === 3 &&
+      basis.length > 0 &&
+      complement.length > 0)
+  const normal = sheet?.complement[0] ?? (basis.length === 1 ? basis[0] : complement[0])
   const depth = paired ? dot(normal, towardEye) : 0
   const reveal = paired && !left && complement.length === 1 ? (cam.rightAngle ?? 0) : 0
-  const panel = patch?.grid
-    ? { corners: patch.corners.map(delta), grid: patch.grid.map((pair) => pair.map(delta)) }
-    : camera && paired
-      ? camera.panel(basis.length === 2 ? basis : complement, lesson?.plane)
-      : null
-  // Fade just beyond the rectangle in the same plane as the grid.
-  const fringe = patch?.grid && (
-    <g fill={blue} pointerEvents="none">
-      {range(10).map((i) => (
-        <path
-          key={i}
-          opacity={0.022 * (1 - i / 11)}
-          d={
-            'M' +
-            patch.corners.map((p) => point(scale(p, 1 + 0.005 * (i + 1))).join(',')).join('L') +
-            'Z'
+  const planePatch = patch?.grid ? patch : nullPatch
+  // During the timed collapse reveal a strip of the same fixed grid along r₁.
+  const panel =
+    collapse && camera && planePatch?.grid
+      ? camera.panel(basis, collapse.plane)
+      : planePatch?.grid
+        ? {
+            corners: planePatch.corners.map(delta),
+            grid: planePatch.grid.map((pair) => pair.map(delta)),
           }
-        />
-      ))}
-    </g>
-  )
+        : null
   const planeOnly = orbit && !!panel && cam.planeOnly
   const points = panel?.corners.map((p) => add(o, p).join(',')).join(' ')
   const polyline = (lines: Vec[][]) => lines.map(([a, b]) => segment(add(o, a), add(o, b))).join('')
-  function surface(bas: Matrix, color: string, key: string) {
-    if (key === 'basis' && patch?.line && !panel) {
-      const end = patch.line
+  function planeLight(paint: string, color: string, shade = 0) {
+    if (!camera) return null
+    // Illuminate the near edge using the direction of the normal.
+    const radiusPx = camera.halfEdge * s * Math.max(0.1, Math.abs(depth))
+    const slope = scale(unit(camera.flat(normal ?? z)), depth < 0 ? radiusPx : -radiusPx)
+    const near = add(o, slope),
+      far = sub(o, slope)
+    const light = (1 - volume) * clamp(Math.abs(depth) * 8, 0, 1) * norm(camera.flat(normal ?? z))
+    const fill = (1 - volume) * (0.15 + 0.04 * Math.abs(depth)) + volume * shade
+    return (
+      <linearGradient
+        id={paint}
+        gradientUnits="userSpaceOnUse"
+        x1={far[0]}
+        y1={far[1]}
+        x2={near[0]}
+        y2={near[1]}
+      >
+        <stop stopColor={color} stopOpacity={fill - 0.082 * light} />
+        <stop offset="1" stopColor={color} stopOpacity={fill + 0.082 * light} />
+      </linearGradient>
+    )
+  }
+  function surface(
+    bas: Matrix,
+    color: string,
+    key: string,
+    shape: SpanShape | null,
+    warp: (v: Vec) => Vec,
+  ) {
+    const plotPoint = (v: Vec) => point(warp(v))
+    const localPanel =
+      shape === planePatch && !motion
+        ? panel
+        : shape?.grid
+          ? {
+              corners: shape.corners.map((v) => delta(warp(v))),
+              grid: shape.grid.map((pair) => pair.map((v) => delta(warp(v)))),
+            }
+          : panel
+    const outline = localPanel?.corners.map((v) => add(o, v).join(',')).join(' ')
+    if (shape?.box && camera) {
+      lines.push(
+        <SpanBox
+          key={key}
+          box={shape.box}
+          corners={shape.corners}
+          eye={towardEye}
+          inverseDistance={camera.inverseDistance}
+          point={plotPoint}
+          color={color}
+        />,
+      )
+      return
+    }
+    if (shape?.line && (!panel || !orbit || (!!motion && !sheet))) {
+      const end = warp(collapse ? scale(shape.line, collapse.line) : shape.line)
       const other = scale(end, -1)
       marks.push(
-        <g className="vector-span-line" key={key} opacity={tracing ? 0.4 : 1}>
-          {line(other, end, blue, 8, '', 0.12)}
-          {line(other, end, blue, 2.7)}
-          <circle
-            cx={point(other)[0]}
-            cy={point(other)[1]}
-            r={Math.min(3.4, norm(delta(end)) * 0.14)}
-            fill={blue}
-          />
+        <g
+          className={key.startsWith('null') ? 'space-line' : 'vector-span-line'}
+          key={key}
+          opacity={tracing ? 0.4 : 1}
+        >
+          {line(other, end, color, 8 * strokeScale, '', 0.12)}
+          {line(other, end, color, 2.7 * strokeScale)}
         </g>,
       )
       return
     }
-    if (!patch && lesson && lesson.line && lesson.plane < 1) {
-      // The first row spans the centre line of the growing grid.
-      const end = scale(unit(list[0]), camera!.halfEdge * lesson.line)
-      const other = scale(end, -1)
-      marks.push(
-        <g key="span-line" opacity={1 - lesson.plane}>
-          {line(other, end, blue, 8, '', 0.11)}
-          {line(other, end, blue, 2.6)}
-          {[end, other].map((v, i) => (
-            <circle key={i} cx={point(v)[0]} cy={point(v)[1]} r={3.3} fill={blue} />
-          ))}
-        </g>,
-      )
-    }
-    if (!patch && lesson && !lesson.plane) return
     const dim = bas.length
     if (!dim) {
       marks.push(
         <circle key={key} cx={o[0]} cy={o[1]} r="7" stroke={color} strokeWidth="2" fill="#121720" />,
       )
-      label(key, o, '{0}', color, [-1, 1])
+      if (!motion && key === 'basis') label(key, o, '{0}', color, [-1, 1])
     } else if (dim === 1 && orbit) {
       // Project a finite, two-sided segment. Near end-on it shrinks to a point.
-      const u =
-        key === 'basis' && patch?.line
-          ? scale(bas[0], norm(patch.line))
-          : scale(bas[0], distance * 0.82 * (action?.nullSize ?? 1))
+      const u = shape?.line
+        ? scale(bas[0], norm(shape.line))
+        : scale(bas[0], distance * 0.82 * (action?.nullSize ?? 1))
       const near = depth < 0 ? scale(u, -1) : u
       const far = scale(near, -1)
       const hidden = panel ? coveredFraction(delta(far), panel.corners) : 1
@@ -677,16 +735,6 @@ export function Scene({
           {hidden < 1 && line(exitPoint, far, color, width, '', 1 - 0.18 * separation)}
           {separation > 0 && line(z, exitPoint, color, width * 0.86, '5 4', separation * 0.76)}
           {line(z, near, color, width)}
-          {[near, far].map((p, i) => (
-            <circle
-              key={i}
-              cx={point(p)[0]}
-              cy={point(p)[1]}
-              r={paired ? 3.35 : 2.6}
-              fill={color}
-              opacity={i ? 1 - separation * 0.32 : 1}
-            />
-          ))}
         </g>,
       )
       if (reveal && multiply && norm(original) > 0) {
@@ -710,58 +758,37 @@ export function Scene({
           {line(scale(u, -1), u, color, 2.2, '', 0.9)}
         </g>,
       )
-    } else if (dim === 2 && panel && !camera) {
+    } else if (dim === 2 && localPanel && !camera) {
       lines.push(
         <g key={key}>
-          {fringe}
-          <polygon points={points} fill={color} fillOpacity=".18" stroke={color} strokeWidth="1.4" />
+          <polygon points={outline} fill={color} fillOpacity=".16" stroke={color} strokeOpacity=".64" />
           <path
-            d={polyline(panel.grid)}
+            d={polyline(localPanel.grid)}
             fill="none"
             stroke={color}
-            strokeOpacity={0.47}
+            strokeOpacity={0.42}
             strokeWidth=".85"
           />
         </g>,
       )
-    } else if (dim === 2 && panel && camera) {
-      // Illuminate the near edge using the direction of the normal.
-      const radiusPx = camera.halfEdge * s * Math.max(0.1, Math.abs(depth))
-      const slope = scale(unit(camera.flat(normal)), depth < 0 ? radiusPx : -radiusPx)
-      const near = add(o, slope),
-        far = sub(o, slope)
-      const light = clamp(Math.abs(depth) * 8, 0, 1) * norm(camera.flat(normal))
-      const fill = 0.205 + 0.05 * Math.abs(depth)
-      const paint = 'surface-' + side
+    } else if (dim === 2 && localPanel && camera) {
+      const paint = 'surface-' + side + key
       lines.push(
-        <g key={key} opacity={lesson && !patch ? Math.min(1, lesson.plane * 6) : 1}>
-          {paired && (
-            <linearGradient
-              id={paint}
-              gradientUnits="userSpaceOnUse"
-              x1={far[0]}
-              y1={far[1]}
-              x2={near[0]}
-              y2={near[1]}
-            >
-              <stop stopColor={color} stopOpacity={fill - 0.082 * light} />
-              <stop offset="1" stopColor={color} stopOpacity={fill + 0.082 * light} />
-            </linearGradient>
-          )}
-          {fringe}
+        <g key={key} opacity={collapse ? Math.min(1, collapse.plane * 9) : 1}>
+          {paired && planeLight(paint, color)}
           <polygon
-            points={points}
+            points={outline}
             fill={paired ? 'url(#' + paint + ')' : color}
             fillOpacity={paired ? 1 : 0.18}
             stroke={color}
-            strokeOpacity={paired ? 0.82 : 0.6}
-            strokeWidth={paired ? 1.35 : 1}
+            strokeOpacity={paired ? 0.64 : 0.5}
+            strokeWidth={paired ? 1.15 : 1}
           />
           <path
-            d={polyline(panel.grid)}
+            d={polyline(localPanel.grid)}
             fill="none"
             stroke={color}
-            strokeOpacity={paired ? 0.46 : 0.43}
+            strokeOpacity={0.38}
             strokeWidth=".85"
           />
         </g>,
@@ -773,9 +800,36 @@ export function Scene({
   const tint =
     visible[0] && basis.length === d && !patch
       ? blue
-      : visible[1] && complement.length === d
+      : visible[1] && complement.length === d && !nullPatch
         ? red
         : null
+  // Fade the distant grid before its finite edge enters a tall shot.
+  const fadeFloor = lesson && camera && h > 1.3 * w
+  const floorColor =
+    tint ??
+    (extrusion
+      ? 'rgb(' + [165 - 22 * volume, 177 - 9 * volume, 197 + 58 * volume].join(',') + ')'
+      : patch?.box
+        ? blue
+        : paired || lesson
+          ? '#a5b1c5'
+          : '#9db4ff')
+
+  if (fadeFloor)
+    lines.push(
+      <linearGradient
+        key="floor"
+        id={'floor-' + side}
+        gradientUnits="userSpaceOnUse"
+        x1={0}
+        x2={0}
+        y1={o[1] - w * 0.56}
+        y2={o[1] - w * 0.2}
+      >
+        <stop stopColor={floorColor} stopOpacity="0" />
+        <stop offset="1" stopColor={floorColor} />
+      </linearGradient>,
+    )
   if (d >= 2)
     lines.push(
       <path
@@ -785,14 +839,91 @@ export function Scene({
             ? polyline(camera.floor(w, h + 2 * gridMargin))
             : grid(axis(d, 0), axis(d, 1), count, step)
         }
-        stroke={tint ?? (paired || lesson ? '#a5b1c5' : '#9db4ff')}
-        opacity={tint ? (!orbit ? 0.17 : 0.22) : paired || lesson ? 0.14 : orbit ? 0.075 : 0.11}
+        stroke={fadeFloor ? 'url(#floor-' + side + ')' : floorColor}
+        opacity={
+          tint
+            ? !orbit
+              ? 0.17
+              : 0.22
+            : extrusion
+              ? 0.14 + volume * 0.04
+              : patch?.box
+                ? 0.18
+                : paired || lesson
+                  ? 0.14
+                  : orbit
+                    ? 0.075
+                    : 0.11
+        }
         fill="none"
         strokeWidth=".85"
       />,
     )
-  if (visible[0]) surface(basis, blue, 'basis')
-  if (visible[1]) surface(complement, red, 'null')
+  // Morph the larger space along the directions lost or gained. The
+  // smaller space remains still underneath, including during a reversal.
+  function drawSpace(space: Matrix, shape: SpanShape | null, color: string, key: 'basis' | 'null') {
+    const identity = (v: Vec) => v
+    if (!motion) return surface(space, color, key, shape, identity)
+    const previous = motion.from[key === 'basis' ? 'basis' : 'complement']
+    const growing = space.length > previous.length
+    const lower = growing ? previous : space
+    const amount = growing ? motion.progress : 1 - motion.progress
+    const flatten = (v: Vec) => add(scale(v, amount), scale(project(v, lower), 1 - amount))
+    const blend = Math.min(1, amount * 2.5)
+    for (const high of [false, true]) {
+      const current = high === growing
+      const part = current ? space : previous
+      const before = lines.length,
+        above = marks.length
+      const id = key + (high ? '-high' : '-low')
+      surface(part, color, id, current ? shape : fixed(previous), high ? flatten : identity)
+      const opacity = high ? blend : 1 - blend
+      const wrap = (items: ReactNode[], index: number) => {
+        if (items.length > index)
+          items.push(
+            <g key={id} className="rank-motion" opacity={opacity}>
+              {items.splice(index)}
+            </g>,
+          )
+      }
+      wrap(lines, before)
+      wrap(marks, above)
+    }
+  }
+  if (collapse && collapse.plane > 0 && collapse.plane < 1) {
+    const tip = scale(unit(vectors[0]), fixedRadius * 1.14)
+    lines.push(
+      <g key="opening-line" opacity={1 - collapse.plane}>
+        {line(scale(tip, -1), tip, blue, 8 * strokeScale, '', 0.12)}
+        {line(scale(tip, -1), tip, blue, 2.7 * strokeScale)}
+      </g>,
+    )
+  }
+  if (extrusion && sheet && camera) {
+    const paint = 'extrusion-' + side
+    lines.push(
+      <g key="extrusion" className="rank-motion">
+        {planeLight(paint, blue, faceShade[extrusion.thickness])}
+        <SpanBox
+          box={extrusion.box}
+          corners={extrusion.corners}
+          transition={{ amount: volume, thickness: extrusion.thickness, paint }}
+          eye={towardEye}
+          inverseDistance={camera.inverseDistance}
+          point={point}
+          color={blue}
+        />
+      </g>,
+    )
+    if (!hideNull && volume < 1) {
+      const length = (1 - volume) * fixedRadius * 1.14
+      surface(sheet.complement, red, 'null', { line: scale(normal, length), corners: [] }, (v) => v)
+    }
+  } else {
+    if (visible[0]) drawSpace(basis, patch, blue, 'basis')
+    if (visible[1] || (motion && motion.from.complement.length && !complement.length && !hideNull))
+      drawSpace(complement, nullPatch, red, 'null')
+  }
   const rays = camera?.axes(panel ? normal : undefined)
   const verticalInset = clamp((h - 360) * 0.3, 29, 76)
   const axes = eye(d).map((u, i) => {
@@ -821,7 +952,7 @@ export function Scene({
     }
     reserved.push([...axisText, fontSize])
     const unitLength = norm(projectedAxis)
-    const tickStep = step * Math.max(1, Math.ceil(29 / (unitLength * step || 1)))
+    const tickStep = d === 2 ? step : step * Math.max(1, Math.ceil(29 / (unitLength * step || 1)))
     const nt = clamp(Math.floor((l - 6) / (unitLength * tickStep || 1)), 0, 60)
     const fade = clamp((l - 10) / 26, 0, 1)
     return (
@@ -829,7 +960,9 @@ export function Scene({
         key={i}
         className="context"
         opacity={
-          fade * (paired || lesson ? 0.75 - reveal * 0.48 : 1) * (tracing && !matchedAxis(i) ? 0.44 : 1)
+          fade *
+          (extrusion && !lesson ? 0.75 + 0.25 * volume : paired || lesson ? 0.75 - reveal * 0.48 : 1) *
+          (tracing && !matchedAxis(i) ? 0.44 : 1)
         }
       >
         {!orbit && (
@@ -1028,7 +1161,7 @@ export function Scene({
       v = sub(p, a),
       l = norm(v),
       u = unit(v)
-    const size = Math.min(13, l * 0.48),
+    const size = Math.min(orbit ? 11 * strokeScale : 13, l * 0.48),
       bottom = sub(p, scale(u, size)),
       side = scale(perp(u), size * 0.38)
     const isDrag = kind === 'vector'
@@ -1091,7 +1224,7 @@ export function Scene({
             <path
               d={segment(a, sub(p, scale(u, size * 0.72)))}
               stroke={color}
-              strokeWidth={weight}
+              strokeWidth={weight * strokeScale}
               strokeLinecap="round"
               fill="none"
               strokeDasharray={kind === 'sum' ? '6 4' : ''}
@@ -1105,7 +1238,7 @@ export function Scene({
                   paintOrder: 'stroke',
                   stroke: '#05070d',
                   strokeLinejoin: 'round',
-                  strokeWidth: 2.4 * collapse.contact,
+                  strokeWidth: 2.4 * strokeScale * collapse.contact,
                 })}
             />
           </>
@@ -1182,25 +1315,11 @@ export function Scene({
   }
   if (left && lesson && lesson.guides && lesson.guideOpacity) {
     const [a, b] = list
-    const guideColor = followVectors ? green : white
+    const guideColor = green
     marks.push(
       <g key="sum-guides" opacity={lesson.guideOpacity}>
-        {line(
-          a,
-          add(a, scale(b, lesson.guides)),
-          guideColor,
-          followVectors ? 2.45 : 1.8,
-          '6 6',
-          followVectors ? 0.9 : 0.79,
-        )}
-        {line(
-          b,
-          add(b, scale(a, lesson.guides)),
-          guideColor,
-          followVectors ? 2.45 : 1.8,
-          '6 6',
-          followVectors ? 0.9 : 0.79,
-        )}
+        {line(a, add(a, scale(b, lesson.guides)), guideColor, 2.45, '6 6', 0.9)}
+        {line(b, add(b, scale(a, lesson.guides)), guideColor, 2.45, '6 6', 0.9)}
       </g>,
     )
   }
@@ -1217,7 +1336,7 @@ export function Scene({
         ? '#ffd18a'
         : action && left && action.dotWeights[i]
           ? green
-          : lesson && !collapse && left && i === 2 && !action?.showInput
+          : lesson && 'plane' in lesson && !collapse && left && i === 2 && !action?.showInput
             ? green
             : linked(primary)
               ? blue
@@ -1235,7 +1354,7 @@ export function Scene({
       primary,
       name,
       ink,
-      lesson ? 3.3 : on ? 3.2 : 2.2,
+      lesson ? 2.8 : on ? 3.2 : 2.2,
       'vector',
       equal.length > 1 ? equal : undefined,
     )
@@ -1292,7 +1411,7 @@ export function Scene({
   }
   const outside =
     !transitioning &&
-    [...displayed, ...(patch?.corners ?? [])].some((v) => {
+    displayed.some((v) => {
       // Warn for the whole turn instead of flickering as the tip passes an edge.
       if (camera && (spinning || !patch)) {
         const extent = Math.min(w, h) / 2
@@ -1331,6 +1450,7 @@ export function Scene({
         onPointerMove={move}
         onPointerUp={end}
         onPointerCancel={end}
+        onLostPointerCapture={end}
         onDoubleClick={fitPlots}
       >
         <defs>
@@ -1361,12 +1481,16 @@ export function Scene({
           {rays && (
             <DepthAxes
               rays={rays}
+              strokeScale={strokeScale}
               panel={points}
+              occlusion={1 - volume}
               side={side}
               width={w}
               height={h}
               opacity={
-                (collapse ? 0.73 : lesson ? 0.62 : 0.9) * (tracing ? 0.38 : 1) * (1 - 0.6 * reveal)
+                (collapse ? 0.73 : (lesson ? 0.62 : 0.9) * (1 - volume) + 0.52 * volume) *
+                (tracing ? 0.38 : 1) *
+                (1 - 0.6 * reveal)
               }
             />
           )}
@@ -1417,17 +1541,6 @@ export function Scene({
         {!planeOnly && hits}
         {!planeOnly && <g pointerEvents="none">{labels}</g>}
         {!planeOnly && handles}
-        {drag.current?.pending && (
-          <circle
-            pointerEvents="none"
-            cx={point(drag.current.pending)[0]}
-            cy={point(drag.current.pending)[1]}
-            r="7"
-            stroke={blue}
-            fill="#111a33"
-            strokeWidth="2"
-          />
-        )}
       </svg>
       {!planeOnly && multiply && left && tracedRows.length > 0 && (
         <div className="dot-readout" style={{ fontSize: Math.max(15, fontSize * 0.82) }}>
@@ -1451,14 +1564,10 @@ export function Scene({
       {activeAxis >= 0 && anchor ? (
         <span className="guide">
           {xyz[activeAxis]} = {fmt(anchor[activeAxis], 4)}
+          {guide?.label && ' · ' + guide.label}
         </span>
       ) : (
-        guide && (
-          <span className="guide">
-            {guide.label}
-            {drag.current?.pending && ' · release to snap'}
-          </span>
-        )
+        guide && <span className="guide">{guide.label}</span>
       )}
     </section>
   )

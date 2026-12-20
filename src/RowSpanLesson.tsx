@@ -4,7 +4,7 @@ import { Scene } from './Scene'
 import { MathText } from './shared'
 import { rowRange, outputRange } from './rowSpan'
 import { durations, lessonAt, lessonHash, titles, type Lesson } from './lessons'
-import { circleTrace, referencePlane } from './motions'
+import { circleTrace } from './motions'
 import { product, spaces, transpose } from './math'
 import type { SceneState } from './share'
 import { PlaygroundDock } from './ControlsDrawer'
@@ -36,22 +36,21 @@ const idle = {
 
 function MotionPlots({
   state,
-  reference,
+  drawTrace,
   time,
   construction,
 }: {
   construction: ReturnType<typeof lessonAt>['construction']
   state: SceneState
-  reference: boolean
+  drawTrace: boolean
   time: number
 }) {
   const { a, x, plot, layers, cams, fixedRange } = state
   const b = product(a, x)
   const paths = state.trace
-    ? circleTrace(a, x, reference ? Math.min(1, time / 3, (12 - time) / 1.6) : 1)
+    ? circleTrace(a, x, drawTrace ? Math.min(1, time / 3, (durations['orbit-image'] - time) / 1.6) : 1)
     : null
-  // In the collapse lesson the blue surface is a fixed reference, even at rank one.
-  const sides = spaces(reference ? transpose(referencePlane) : a).sides
+  const sides = spaces(a).sides
   return (
     <div className="motion-plots" data-paired={plot === 'Both'}>
       {[0, 1].map((side) => {
@@ -68,9 +67,9 @@ function MotionPlots({
               vectors={side ? transpose(a) : a}
               basis={basis}
               complement={complement}
-              visible={[!!basis.length, !!complement.length]}
+              visible={[!!basis.length, !state.hideNull && !!complement.length]}
               fixedRange={fixedRange}
-              cam={{ ...cams[side], ...construction?.cameras?.[side], planeOnly: reference }}
+              cam={{ ...cams[side], ...construction?.cameras?.[side] }}
               multiply={state.multiply}
               projection={layers.projection}
               projector={layers.projection}
@@ -176,7 +175,7 @@ export function RowSpanLesson({
             <MotionPlots
               construction={construction}
               state={state}
-              reference={mode === 'orbit-image'}
+              drawTrace={mode === 'orbit-image'}
               time={time}
             />
           ) : (
@@ -184,28 +183,31 @@ export function RowSpanLesson({
               <Scene
                 {...idle}
                 side={0}
-                followVectors={!full}
                 x={action?.x ?? []}
                 b={action?.b ?? []}
                 multiply={!!action?.showInput}
                 dots={action?.dotWeights.some((x) => x > 0) ?? false}
                 lesson={scene}
+                hideNull={state.hideNull}
                 vectors={scene.vectors}
                 basis={scene.basis}
                 complement={scene.complement}
                 cam={{
                   ...scene.camera,
                   sceneScale: state.cams[0].sceneScale,
-                  labelOffsets: collapse
-                    ? { 0: [-1.12, 0.48], 1: [0.85, -1.02], 2: [-0.85, -0.83] }
-                    : {
-                        0: full ? [0.92, -0.9] : [-1.12, 0.48],
-                        1: full ? [-1.28, -0.05] : [0.88, -1.02],
-                        2: full ? [1.19, -0.18] : [-1, -0.95],
-                      },
+                  labelOffsets:
+                    mode === 'row-volume'
+                      ? { 0: [-0.95, 0.65], 1: [0.86, -0.98], 2: [0.9, 0.89] }
+                      : collapse
+                        ? { 0: [-1.12, 0.48], 1: [0.85, -1.02], 2: [-0.85, -0.83] }
+                        : {
+                            0: full ? [0.92, -0.9] : [-1.12, 0.48],
+                            1: full ? [-1.28, -0.05] : [0.88, -1.02],
+                            2: full ? [1.19, -0.18] : [-1, -0.95],
+                          },
                 }}
                 fixedRange={rowRange}
-                visible={[scene.rank > 0, !!action?.nullSize && scene.rank === 2]}
+                visible={[scene.rank > 0, !state.hideNull && scene.rank === 2]}
               />
             </div>
           )}
@@ -220,7 +222,7 @@ export function RowSpanLesson({
                 complement={action.columnSpace.complement}
                 cam={state.cams[1]}
                 fixedRange={outputRange}
-                visible={[true, false]}
+                visible={[true, !state.hideNull && scene.rank === 2]}
                 x={action.x}
                 b={action.b}
                 multiply={!!action.showOutput}
@@ -240,9 +242,6 @@ export function RowSpanLesson({
                 ),
             )}
           </div>
-        )}
-        {mode === 'orbit-image' && dock.open && (
-          <div className="reference-caption">Blue grid · fixed reference plane</div>
         )}
         <div className="lesson-ui" role="group" aria-label="Animation controls">
           <button aria-label="Close animation" onClick={close}>

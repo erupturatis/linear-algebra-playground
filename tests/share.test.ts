@@ -26,8 +26,13 @@ test('every preset round-trips with camera angles, plot layout, mode and exact e
     const hash = shareHash(state)
     assert.match(hash, /^#v1=[a-zA-Z0-9_-]+$/)
     assert.deepEqual(readShare(hash), state, example.name)
-    const followed = { ...state, followVectors: true }
-    assert.deepEqual(readShare(shareHash(followed)), followed)
+    const hidden = { ...state, hideNull: true }
+    assert.deepEqual(readShare(shareHash(hidden)), hidden)
+    const old = JSON.parse(atob(hash.slice(4).replaceAll('-', '+').replaceAll('_', '/')))
+    for (const style of [[true], [false], [false, false, false, true]]) {
+      const legacy = '#v1=' + btoa(JSON.stringify([...old, ...style]))
+      assert.deepEqual(readShare(legacy), state)
+    }
   }
 })
 test('custom matrix and plane-only views round-trip without losing precision', () => {

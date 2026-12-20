@@ -1,6 +1,6 @@
 # Linear Algebra Playground
 
-Explore how a matrix maps an input vector to an output. Drag a row or column in the plots, edit a matrix entry, or load one of the 16 examples. Select **Identical columns** to see how opposite weights cancel and send a nonzero input to zero.
+Explore how a matrix maps an input vector to an output. Drag a row or column in the plots, edit a matrix entry, or load a matrix from **Examples**. Select **Identical columns** to see how opposite weights cancel and send a nonzero input to zero.
 
 [Open the interactive playground](https://eugenbarbulescu.com/work/linear-algebra/)
 
@@ -16,6 +16,8 @@ Use Node 22.18+ or Node 24. Install with `npm ci`, then use `npm run dev` for th
 
 Both the [standalone demo](demo/main.tsx) and the [website](#website-integration) render [MatrixPlayground](src/main.tsx). An edit changes a single matrix. Its rows and columns determine both plots, so dragging a column must update the affected rows during the drag.
 
+Every mathematical change shown in a recording must be reproducible in the editor. An animation supplies inputs over time. The editor, player and recorder use the same [geometry](src/projection.ts) and [renderer](src/Scene.tsx). Keep mathematical behavior here and limit recording code to timing, framing and capture. **Explore matrix** hands the current values and camera back to the editor.
+
 | Task | Start here | Check |
 | --- | --- | --- |
 | Matrix operations, rank and [snapping](#snapping) | [Math](src/math.ts) and [drag handling](src/Scene.tsx) | [Matrix cases](tests/matrix.test.ts) and [gestures](tests/interactions.test.ts) |
@@ -30,6 +32,12 @@ Both the [standalone demo](demo/main.tsx) and the [website](#website-integration
 
 **Matrix** edits values and dimensions. Drag a vector tip to change it, or select a tip and drag an X or Y handle in 2D, or X, Y or Z in 3D. A tap keeps the handles available for the next drag. See [snapping](#snapping) for fine adjustments. Drag the background to rotate a 3D view. Press C to hide or show the top controls. Cmd/Ctrl+Z undoes one edit or drag. Add Shift to redo.
 
+**Examples** groups editable matrices by concept. Selecting a row loads its matrix. For example, choose **Three dependent vectors** and move r₃ with its X handle to turn both planes into boxes. Animations are available by direct link for now. When an animation is ready to feature, put its play action beside the corresponding matrix.
+
+**View** separates layout (which plots to display) from interpretation (how to show the calculation). The geometry and camera switches are independent. Available options depend on the dimensions and the selected example.
+
+The editor, lessons and recorder all use one [fixed window](src/projection.ts) on each unbounded space. Its dimension determines the drawing — the origin, a line, a square or a [cube](src/SpanBox.tsx). Changing generators within a space leaves the window in place. A tip may extend beyond it. **Null spaces** controls the red overlays. Old links with a geometry preference still load their values and cameras.
+
 For a clean orbit, choose **Examples → A plane in 3D**, then **View → Plane only**. This focuses the 3D plot and hides the vectors and labels. Both single and paired 3D views turn at 3° per second. Interacting with either plot or the divider pauses rotation. After release the camera waits three seconds and eases back in over two seconds. Reduced motion keeps the camera still until you drag. Select **Plane only** again to restore the vectors, or choose **Both** to restore both plots.
 
 Both plots start with an equal share of the canvas. Opening a panel keeps them in place. Double-click the divider to restore the equal split. On phones, tap **Matrix**, **Examples** or **View** at the bottom to open the corresponding panel. The divider still works. Tap in fullscreen to bring the controls back.
@@ -38,15 +46,15 @@ On a hosted playground, **Share** copies a link with the matrix, input, visible 
 
 ### Snapping
 
-Small nudges allow precise edits. Longer drags can align a tip with another vector. In 3D a large depth correction previews the alignment until release. Hold Shift through release to bypass snapping. An axis handle changes only its own coordinate.
+Once movement clears the 3 px tap threshold, a tip snaps immediately to the target, including its depth in 3D. Hold **Shift** through release for free movement. A handle changes only its own coordinate. It can reach an exact alignment between grid ticks, including a plane in 3D. Tips can snap to the origin, grid, axes, parallel and perpendicular directions or a plane. The tolerance starts at 10 px for a mouse and 14 px for touch, with limits for dense grids and depth. An already aligned 3D line has extra room before it releases.
 
-With **Follow vectors**, a direct drag of one of three coplanar 3D tips stays in their plane, even with Shift. The rank stays at two until all three vectors lie on the same line through the origin. Use an axis handle or edit a matrix entry to leave the plane. With only two independent tips, dragging one can tilt the plane.
+Drag a 3D tip freely at its current camera depth. A tip can leave its starting plane and snap back on return. Hold **Option** (Mac) or **Alt** at the start to keep three coplanar vectors in their plane.
 
-Check [snap targets and alignment](tests/matrix.test.ts), [drag distance](tests/interactions.test.ts) and [live grid updates](tests/vector-span-browser.mjs). Watch the geometry before release as well as after it.
+During a drag, both plots update the arrows, matrix and rank immediately. A plane can tilt while its dimension stays the same. Both plots [animate each rank change](src/useRankMotion.ts) during the drag. Crossing back reverses the motion from its current frame. Release announces the net rank change without replaying the animation. The plane and cube share a grid with ten divisions per side. [Extrusion](src/projection.ts) separates the faces along the plane normal and takes the shortest turn into the fixed cube over 680 ms. Other rank changes take 360 ms. The recorded row and column sequence drives the same geometry from its timeline. Direct matrix edits still transition immediately. Reduced motion skips the animation. Check [alignment](tests/matrix.test.ts), [mouse and touch](tests/handles-browser.mjs) and [both plots before and after release](tests/vector-span-browser.mjs).
 
 ## Website integration
 
-The [package](package.json) exports [MatrixPlayground](src/main.tsx) as its default React component. The demo and site pass `backHref` and [credit](src/ControlsDrawer.tsx) to one toolbar. It links to the website, X, YouTube and the source. These props remain optional for other hosts. Hide clears the links in lessons and the editor. Reopening controls restores them even in fullscreen. The demo supplies [its own theme](demo/theme.css). The [website README](https://github.com/erupturatis/eugenbarbulescu.com#linear-algebra-playground) covers the host page, social links and setup.
+The [package](package.json) exports [MatrixPlayground](src/main.tsx) as its default React component. The demo and site pass `backHref` and [credit](src/ControlsDrawer.tsx) to one toolbar. Its back arrow goes to Work. The three adjacent icons link to X, YouTube and the playground source. These props remain optional for other hosts. Hide clears the links in lessons and the editor. Reopening controls restores them even in fullscreen. The demo supplies [its own theme](demo/theme.css). The [website README](https://github.com/erupturatis/eugenbarbulescu.com#linear-algebra-playground) covers the host page, social links and setup.
 
 ## Browser checks
 
@@ -83,11 +91,11 @@ Run `npm run film -- --take plane-full --format square` to capture the same **Pl
 
 ### Build the row space
 
-Select **Examples → Build the row space** or [open the local animation](http://127.0.0.1:4397/work/linear-algebra/#row-span). The first two rows span a plane. The third is their sum, so it adds no dimension. Pause, replay or scrub to any time. Press C to toggle the controls and Escape to leave the animation.
+[Open the local animation](http://127.0.0.1:4397/work/linear-algebra/#row-span). The first two rows span a plane. The third is their sum, so it adds no dimension. Pause, replay or scrub to any time. Press C to toggle the controls and Escape to leave the animation.
 
-The five-second animation uses **View → Follow vectors** and a fixed camera looking from (1, 1, 1) toward the origin. The rows give the plane its tilt. The first row draws a line through the origin. As the second row grows, a rectangular grid opens along that line. Its edges touch the outermost tips in each grid direction. The third row is r₁ + r₂, so it ends on the same edge as r₂ without expanding the rectangle. The rank stays at two. The grid shows a finite part of the infinite plane.
+The five-second animation uses a fixed camera looking from (1, 1, 1) toward the origin. The first nonzero row gives a line. The second independent row determines the plane. The third row is r₁ + r₂, so the rank stays at two and the plane stays fixed.
 
-**Explore matrix** keeps the current rows and camera with **Follow vectors** active. At 0.7 seconds the first vector is still growing, the other two are zero, and rank is one. At the end you can edit all three completed vectors. Drag the third tip past the other rows’ extents to grow the grid, then back inward to shrink it. See [snapping](#snapping) for how to change rank. This mode works for row and column views and is saved in shared links. Switch it off to compare against the fixed grid.
+**Explore matrix** keeps the current rows and camera. At 0.7 seconds the first vector is still growing, the other two are zero, and rank is one. At the end you can edit all three completed vectors. See [snapping](#snapping) for how to change rank.
 
 The recorder scrubs the playground's time slider at 60 fps. Adjust the [timing and rows](src/rowSpan.ts) in the app to change both playback and capture.
 
@@ -97,17 +105,25 @@ FILM_WIDTH=3840 FILM_FAST=1 npm run film -- --take row-span --format square --ou
 
 ### Three rows, one line
 
-Select **Examples → Three rows, one line** or [open the local animation](http://127.0.0.1:4397/work/linear-algebra/#row-collapse). The second and third rows lose their shared perpendicular component together and end at −½ and ½ of the first row. The displayed rectangle narrows continuously. The span remains two-dimensional until the tips reach the line. Pause and select **Explore matrix** to edit the rows at the current time.
+[Open the local animation](http://127.0.0.1:4397/work/linear-algebra/#row-collapse). The second and third rows lose their shared perpendicular component together and end at −½ and ½ of the first row. The animation reveals a narrowing strip of the grid as the arrows align. The mathematical rank stays at two until they meet the line. Pause and select **Explore matrix** to edit the rows at the current time.
 
 ```sh
-FILM_WIDTH=1080 npm run film -- --take row-collapse --format square --output media/three-rows
+FILM_WIDTH=3840 FILM_FAST=1 npm run film -- --take row-collapse --format square --output media/rank-pair
+```
+
+### Two planes, one cube
+
+[Open the local animation](http://127.0.0.1:4397/work/linear-algebra/#row-volume). Move r₃ along X from 0.5 to 2.5, then move r₂ along X from 0 to −2. The sum of the rows returns to zero on a different plane. The [timeline](src/rowSpan.ts) drives the same [plane and cube transition](src/projection.ts) as dragging. Both clips use only the native vector and axis labels. Use either take name with either format.
+
+```sh
+FILM_FAST=1 npm run film -- --take row-volume --format phone --output media/rank-pair
 ```
 
 ### Rows to columns
 
-Select **Examples → Rows to columns** or [open the 32-second animation](http://127.0.0.1:4397/work/linear-algebra/#matrix-action). After the three rows appear, the red line shows the null space. The dot products with x = (2, 1, −1) give the coordinates of Ax. Watch the second plot build the same result from the columns as 2c₁ + c₂ − c₃.
+[Open the 32-second animation](http://127.0.0.1:4397/work/linear-algebra/#matrix-action). After the three rows appear, the red line shows the null space. The dot products with x = (2, 1, −1) give the coordinates of Ax. Watch the second plot build the same result from the columns as 2c₁ + c₂ − c₃.
 
-At 26 seconds the first entry of row 3 changes. It is also the third entry of column 1. Both spans grow from planes to all of 3D space, then return to planes when that entry is restored. Choose **Explore matrix** to try the edit yourself. The editor keeps the current input and matrix, including partially drawn rows. It shows the row view until the second plot finishes sliding in, then both. It always computes the full Ax for the current input.
+At 26 seconds the first entry of row 3 changes. It is also the third entry of column 1. Both spans grow from planes to all of 3D space, then return to planes when that entry is restored. To reproduce this in the editor, choose **Explore matrix** at 26 seconds. Select r₃ and drag its X handle, or change the entry in row 3, column 1 from 1 to −1 and back. Both boxes change together. The editor keeps the current input and matrix, including partially drawn rows. It shows the row view until the second plot finishes sliding in, then both. It always computes the full Ax for the current input.
 
 With the local website running, record either layout from the same time slider.
 
@@ -120,11 +136,11 @@ FILM_WIDTH=1080 FILM_FAST=1 npm run film -- --take matrix-action --format phone 
 
 Run `FILM_WIDTH=3840 FILM_FAST=1 npm run film -- --take column-drag --format square --output media/column-drag` to capture a silent 12-second loop. Use `FILM_WIDTH=960` for a quick preview.
 
-To try it by hand, open **Examples → Collapse to a line**, choose **View → Matrix only** and turn on **Auto rotate**. Drag the tip of c₃ away from the other columns, release it, then drag it back onto the line. The [recording script](recording/column-drag.mjs) uses those same controls and speeds up the browser clock to fit one orbit. It checks the rank during playback. Pass `--still` times in chronological order for this take.
+To try it by hand, open **Examples → Collapse to a line**, choose **View → Matrix only** and turn on **Auto rotate**. Drag the tip of c₃ away from the other columns, release it, then drag it back onto the line. The [recording script](recording/column-drag.mjs) uses those same controls and speeds up only the camera to fit one orbit while preserving the live transitions. It checks the rank during playback. Pass `--still` times in chronological order for this take.
 
 ### A circle collapses to a line
 
-The 12-second `orbit-image` loop uses the same full plane as a fixed reference. A unit circle is mapped onto two perpendicular directions in the plane. As the second direction shrinks to zero, the output becomes a line segment. The dot keeps moving along it before the circle returns. Open **Examples → A circle collapses to a line**. The blue grid stays fixed as a reference. At [six seconds](https://eugenbarbulescu.com/work/linear-algebra/#orbit-image?t=6) choose Explore matrix. The editor shows the actual rank one column space. Open both plots and change a column to see the image of the input circle update.
+In the 12-second `orbit-image` loop a unit circle maps onto two perpendicular directions in a plane. As the second direction shrinks to zero, the ellipse narrows and the output becomes a line segment. The dot keeps moving along it before the circle returns. Open [A circle collapses to a line](http://127.0.0.1:4397/work/linear-algebra/#orbit-image). At [six seconds](https://eugenbarbulescu.com/work/linear-algebra/#orbit-image?t=6) choose **Explore matrix**. The editor keeps the rank one column space. Open both plots and change a column to see the image of the input circle update.
 
 **View → Trace circle** works with any two component input. It traces the circle through x and recomputes each output point as Ax. The same [motions](src/motions.ts) drive the player and recordings of stretching, shearing, dot products, projection, cancellation, null space, tilt and basis addition. The [lesson catalog](src/lessons.ts) maps each URL and take name to its duration and editor state.
 
@@ -156,7 +172,7 @@ The basis take scrubs **Follow the weighted sum**. Its five draw amounts in [bas
 
 For the fullscreen take, the column camera uses `sceneScale: 0.76` to pull the plane, axes and vectors back together. The labels keep their original size. The plane and floor grid fade gradually toward the corners. The fade reaches the corners of the viewport in all three formats. Arrows and labels stay outside the fade mask. The camera’s `rightAngle` controls the marker opacity, `labelOffsets` positions labels relative to arrow tips in em, and `support` on the frame fades the construction during the reveal. Omit those options and `sceneScale` for the interactive page’s default framing and automatic label placement.
 
-The interactive and recorded 3D plots share [one perspective camera](src/projection.ts). It projects the grid, plane, coordinate axes and vectors. The same projection maps a drag back to world coordinates. [DepthAxes](src/DepthAxes.tsx) clips the dashed portions of the axes to the plane. The older study takes now use this renderer too, so rerendering them can change the appearance of the original experiments.
+The interactive and recorded 3D plots share [one perspective camera](src/projection.ts). It projects the grid, plane, coordinate axes and vectors. The same projection maps a drag back to world coordinates. [DepthAxes](src/DepthAxes.tsx) clips the dashed portions of the axes to the plane. In 3D, the axes, ticks and arrow strokes scale with the shorter side of the plot between 432 and 720 CSS pixels. This keeps their relative weight consistent in the [phone and square recordings](tests/rowSpan-browser.mjs). Labels and drag targets size independently.
 
 The default 12-second take moves the camera, closes the matrix editor, reveals the row view, moves the divider, changes the input and drags the second column. The other [presets](src/presets.ts) use a shared input sweep until you give them their own choreography.
 

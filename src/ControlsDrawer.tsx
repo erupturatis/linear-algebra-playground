@@ -1,36 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import {
-  ArrowLeft,
-  House,
-  Check,
-  Github,
-  Share,
-  Youtube,
-  ChevronDown,
-  Maximize,
-  Minimize,
-} from 'lucide-react'
+import { ArrowLeft, Check, Github, Share, Youtube, ChevronDown, Maximize, Minimize } from 'lucide-react'
 import './drawer.css'
 
 export type Credit = {
   name: string
   shortName?: string
   avatar?: string
-  home: string
   links: readonly { platform: 'X' | 'YouTube' | 'GitHub'; label: string; href: string }[]
 }
 
 function Byline({ credit }: { credit: Credit }) {
   return (
     <nav className="lab-credit" aria-label={'More from ' + credit.name}>
-      <a
-        href={credit.home}
-        className="credit-home"
-        title={credit.name + '’s website'}
-        aria-label={credit.name + '’s website'}
-      >
-        <House size={16} aria-hidden="true" />
-      </a>
       {credit.links.map(({ platform, label, href }) => (
         <a
           key={href}

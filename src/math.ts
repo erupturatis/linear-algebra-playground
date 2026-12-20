@@ -61,6 +61,85 @@ export type Snap = { value: Vec; guide: Vec | null; label: string }
 const inPlane = (p: Vec, normal?: Vec) =>
   !normal || Math.abs(dot(p, normal)) <= 16 * Number.EPSILON * norm(p)
 
+// A handle intersects the target direction at one point. Projecting
+// orthogonally instead would also move the coordinate that must stay fixed.
+function snap2D(v: Vec, others: Matrix, radius: number, locked: number, grid: Vec): Snap {
+  if (norm(v) <= radius && (locked < 0 || !v[1 - locked]))
+    return { value: [0, 0], guide: null, label: 'Origin' }
+  let best: Snap = { value: v, guide: null, label: '' }
+  let distance = radius
+  function offer(value: Vec, guide: Vec | null, label: string) {
+    const delta = norm(sub(value, v))
+    if (delta <= distance) {
+      best = { value, guide, label }
+      distance = delta
+    }
+  }
+  if (locked >= 0) grid[1 - locked] = v[1 - locked]
+  offer(grid, null, 'Grid')
+  function align(direction: Vec, label: string) {
+    if (locked >= 0) {
+      const fixed = 1 - locked
+      if (!direction[fixed]) return
+      const value = v.slice()
+      value[locked] = v[fixed] * (direction[locked] / direction[fixed])
+      offer(value, direction, label)
+    } else {
+      // Preserve exact grid intersections that also lie on the target.
+      const [x, y] = direction
+      const onGridLine = grid[0] * y === grid[1] * x && norm(sub(grid, v)) <= radius
+      offer(onGridLine ? grid : foot(v, direction), direction, label)
+    }
+  }
+  if (locked < 0) {
+    align([1, 0], 'Axis')
+    align([0, 1], 'Axis')
+  }
+  for (const [x, y] of others) {
+    if (!x && !y) continue
+    align([-y, x], 'Perpendicular')
+    align([x, y], 'Parallel')
+  }
+  return best
+}
+
+// Intersect the one movable coordinate with each reachable target.
+// A projection onto a plane would move the other two coordinates too.
+function snapHandle3D(v: Vec, others: Matrix, k: number, tick: number, radius: number): Snap {
+  let hit: Snap = { value: v, guide: null, label: '' }
+  let nearest = radius
+  function offer(coordinate: number, label: string, guide: Vec | null = null) {
+    const distance = Math.abs(v[k] - coordinate)
+    if (!(distance <= nearest)) return
+    const value = v.slice()
+    value[k] = coordinate || 0
+    hit = { value, label, guide }
+    nearest = distance
+  }
+  offer(tick, 'Grid')
+  const rows = others.filter((r) => norm(r) > 0)
+  for (const r of rows) {
+    if (r[k]) offer(v[k] - dot(v, r) / r[k], 'Perpendicular')
+  }
+  const basis = span(rows)
+  if (basis.length === 2) {
+    const [a, b] = basis
+    const normal = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    if (Math.abs(normal[k]) > 1e-10) offer(v[k] - dot(v, normal) / normal[k], 'In plane')
+  }
+  for (const r of rows) {
+    const i = (k + 1) % 3,
+      j = (k + 2) % 3
+    const pivot = Math.abs(r[i]) > Math.abs(r[j]) ? i : j
+    if (!r[pivot]) continue
+    const aligned = scale(r, v[pivot] / r[pivot])
+    if (Math.abs(aligned[i] - v[i]) + Math.abs(aligned[j] - v[j]) <= 16 * Number.EPSILON * norm(v))
+      offer(aligned[k], 'Parallel', r)
+  }
+  if (v.every((t, i) => i === k || t === 0)) offer(0, 'Origin')
+  return hit
+}
+
 export function snap(
   v: Vec,
   others: Matrix,
@@ -72,11 +151,8 @@ export function snap(
   const fallback = { value: v, guide: null, label: '' }
   if (!radius) return fallback
   const tick = (value: number) => round(Math.round(value / step) * step)
-  if (locked >= 0) {
-    const nearest = tick(v[locked])
-    if (Math.abs(v[locked] - nearest) > radius) return fallback
-    return { value: v.map((t, k) => (k === locked ? nearest : t)), guide: null, label: 'Grid' }
-  }
+  if (v.length === 2) return snap2D(v, others, radius, locked, v.map(tick))
+  if (v.length === 3 && locked >= 0) return snapHandle3D(v, others, locked, tick(v[locked]), radius)
   const acceptable = (w: Vec) => norm(sub(v, w)) <= radius && inPlane(w, planeNormal)
   const origin = zero(v.length)
   if (acceptable(origin)) return { value: origin, guide: null, label: 'Origin' }
@@ -122,6 +198,8 @@ export function screenSnap(
   pixels: number,
   rayParameter?: (v: Vec, t: number) => number,
   planeNormal?: Vec,
+  held?: Vec,
+  axisStep = 1,
 ): Snap | null {
   const pointer = projectScreen(v)
   if (norm(pointer) <= pixels) return { value: zero(3), label: 'Origin', guide: null }
@@ -130,17 +208,21 @@ export function screenSnap(
   const screenUnit = Math.max(...eye(3).map((u) => norm(projectScreen(u))))
   for (const [i, vector] of [...others, ...eye(3)].entries()) {
     const isAxis = i >= others.length
-    if (isAxis && !inPlane(vector, planeNormal)) continue
+    if (!inPlane(vector, planeNormal)) continue
     const line = projectScreen(vector)
     const length = norm(line)
     // An almost end-on line gives an unstable depth from a small screen motion.
     if (length < 16 || length < norm(vector) * screenUnit * 0.18) continue
     let t = dot(pointer, line) / dot(line, line)
     const dist = norm(sub(pointer, scale(line, t)))
-    if (dist > pixels * (isAxis ? 0.7 : 1)) continue
+    // Widen the exit band only for the line already caught.
+    const holding = held && held.every((x, j) => x === vector[j])
+    const tolerance = pixels * (isAxis ? 0.75 : 1) + (holding ? 4 : 0)
+    if (dist > tolerance) continue
     if (rayParameter) t = rayParameter(vector, t)
     if (!Number.isFinite(t)) continue
-    const point = Math.round(t * (isAxis ? 1 : 2)) / (isAxis ? 1 : 2)
+    const interval = isAxis ? axisStep : 0.5
+    const point = Math.round(t / interval) * interval
     if (norm(sub(projectScreen(scale(vector, t)), projectScreen(scale(vector, point)))) < pixels)
       t = point
     const value = scale(vector, round(t))
@@ -153,24 +235,25 @@ export function screenSnap(
   return best
 }
 
-// Preview large depth changes. The raw pointer position stays in its original
-// plane until release, even if it crosses several lines during a drag.
+export const freeSnapRadius = (scalePx: number, pixels = 10) => Math.min(pixels / scalePx, 0.23)
+
+// A screen-space hit also determines depth. Apply that exact point live,
+// always computing the next raw position from the original drag anchor.
 export function freeDrag3D(
   v: Vec,
   others: Matrix,
-  delta: (a: Vec) => Vec,
+  delta: (v: Vec) => Vec,
   scalePx: number,
-  sticky: boolean,
-  strength = 1,
+  pixels = 10,
   rayParameter?: (v: Vec, t: number) => number,
   planeNormal?: Vec,
+  held?: Vec,
+  step = 1,
 ) {
-  const radius = Math.min(10 / scalePx, 0.23) * strength
-  const hit =
-    screenSnap(v, others, delta, (sticky ? 13 : 8) * strength, rayParameter, planeNormal) ??
-    snap(v, others, radius, -1, 1, planeNormal)
-  const preview = norm(sub(hit.value, v)) > radius * 1.5
-  return { hit, preview }
+  return (
+    screenSnap(v, others, delta, pixels, rayParameter, planeNormal, held, step) ??
+    snap(v, others, freeSnapRadius(scalePx, pixels), -1, step, planeNormal)
+  )
 }
 
 // Each coordinate of a row belongs to one column, and conversely.
@@ -214,8 +297,8 @@ export function tweenMatrix(from: Matrix, to: Matrix, t: number) {
   return from.map((row, i) => row.map((v, j) => v + (to[i][j] - v) * t))
 }
 
-// A small deliberate nudge away from a snapped position should stay possible.
-export const snapStrength = (pixels: number) => Math.min(1, Math.max(0, (pixels - 8) / 14))
+// Separate tap slop from snapping. Once a drag starts, use the whole target.
+export const snapPixels = (touch: boolean) => (touch ? 14 : 10)
 
 // Compare actual coordinates, never the projected positions on the screen.
 export function equalVectorIndices(vectors: Matrix, index: number) {

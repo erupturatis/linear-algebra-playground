@@ -1,9 +1,16 @@
 import { depthGeometry } from '../recording/depth.ts'
-import { add, dot, eye, norm, scale, screenSnap, sub, unit } from '../src/math.ts'
+import { add, dot, eye, span, norm, scale, screenSnap, sub, unit } from '../src/math.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { orbits, planeDuration, planeFrame } from '../recording/plane.ts'
-import { homeView, orbitSpeed, degreesPerSecond, projection3D } from '../src/projection.ts'
+import {
+  extrudePlane,
+  fixedSpan,
+  homeView,
+  orbitSpeed,
+  degreesPerSecond,
+  projection3D,
+} from '../src/projection.ts'
 import { fps } from '../recording/timeline.ts'
 
 test('plane studies share the native camera scale and change azimuth uniformly', () => {
@@ -128,4 +135,75 @@ test('the full shot retains the high camera path and clears all four screen edge
     }
   }
   assert.ok(tightestMargin >= 0.03 && tightestMargin < 0.05)
+})
+
+test('fixed spaces depend on the subspace, even if the generating vectors change', () => {
+  const shape = (rows: number[][]) => fixedSpan(span(rows), 3)
+  assert.equal(shape([[0, 0, 0]]), null)
+  for (const [a, b] of [
+    [[[1, 0, 1]], [[-5, 0, -5]]],
+    [
+      [
+        [1, 0, 1],
+        [0, 1, 1],
+      ],
+      [
+        [2, 3, 5],
+        [-3, 1, -2],
+      ],
+    ],
+    [
+      eye(3),
+      [
+        [2, 3, 5],
+        [-3, 1, -2],
+        [0, 0, 1],
+      ],
+    ],
+  ]) {
+    const corners = shape(a)!.corners
+    const other = shape(b)!.corners
+    assert.equal(corners.length, other.length)
+    for (const p of corners) assert.ok(other.some((q) => norm(sub(p, q)) < 1e-8))
+  }
+})
+
+test('plane and cube share corners and move continuously through rectangular solids', () => {
+  const cube = fixedSpan(eye(3), 3)!
+  for (const plane of [
+    span([
+      [2, 1, -1],
+      [-1, 3, 2],
+    ]),
+    span([
+      [1, 0, 0],
+      [0, 1, 0],
+    ]),
+    span([
+      [1, 0, 0],
+      [0, 0, 1],
+    ]),
+    span([
+      [1, -1, 0],
+      [0, 1, -1],
+    ]),
+  ]) {
+    const square = fixedSpan(plane, 3)!
+    let previous = extrudePlane(plane, 3, 0)
+    for (const corner of square.corners) {
+      assert.equal(previous.corners.filter((v) => norm(sub(v, corner)) < 1e-8).length, 2)
+    }
+    for (let i = 1; i <= 100; i++) {
+      const frame = extrudePlane(plane, 3, i / 100)
+      const { axes, radii } = frame.box
+      assert.ok(radii[frame.thickness] > previous.box.radii[frame.thickness])
+      for (let j = 0; j < 3; j++) {
+        assert.ok(Math.abs(norm(axes[j]) - 1) < 1e-8)
+        assert.ok(Math.abs(dot(axes[j], axes[(j + 1) % 3])) < 1e-8)
+      }
+      frame.corners.forEach((v, j) => assert.ok(norm(sub(v, previous.corners[j])) < 0.18))
+      previous = frame
+    }
+    previous.corners.forEach((v, j) => assert.ok(norm(sub(v, cube.corners[j])) < 1e-8))
+  }
 })

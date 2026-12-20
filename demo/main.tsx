@@ -8,7 +8,6 @@ createRoot(document.getElementById('root')!).render(
     backHref="https://eugenbarbulescu.com/work/"
     credit={{
       name: 'Eugen Bărbulescu',
-      home: 'https://eugenbarbulescu.com/',
       links: [
         { platform: 'X', label: 'Project updates on X', href: 'https://x.com/Erupturatis_' },
         {
