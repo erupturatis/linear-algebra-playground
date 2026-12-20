@@ -14,7 +14,7 @@ createRoot(document.getElementById('root')!).render(
         {
           platform: 'YouTube',
           label: 'Visualizations on YouTube',
-          href: 'https://www.youtube.com/@Essence-d1h',
+          href: 'https://www.youtube.com/@Erupturatis',
         },
         {
           platform: 'GitHub',

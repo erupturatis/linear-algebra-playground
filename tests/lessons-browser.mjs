@@ -43,7 +43,7 @@ try {
       assert.deepEqual(links, [
         url.includes('linear-algebra/') ? new URL('/', url).href : 'https://eugenbarbulescu.com/',
         'https://x.com/Erupturatis_',
-        'https://www.youtube.com/@Essence-d1h',
+        'https://www.youtube.com/@Erupturatis',
         'https://github.com/erupturatis/linear-algebra-playground',
       ])
     }
