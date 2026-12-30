@@ -1,7 +1,8 @@
 import { homeView } from './projection'
 import { memo, useState, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import katex from 'katex'
-import { range } from './math'
+import { parseEntry, fractionLabel, range } from './math'
 export type Focus = {
   row?: number
   col?: number
@@ -40,11 +41,16 @@ export const subscript = (i: number) => '₁₂₃'[i]
 export const coord = (d: number) => 'ℝ' + '¹²³'[d - 1]
 // KaTeX_Main digits are half an em wide. Allow extra room for a minus sign.
 function textWidth(text: string) {
-  return text.length * 0.5 + (text.includes('−') ? 0.3 : 0) - (text.includes('.') ? 0.2 : 0)
+  return (
+    text.length * 0.5 +
+    (text.includes('−') ? 0.3 : 0) -
+    (text.includes('.') ? 0.2 : 0) -
+    (text.includes('.') ? 0.2 : 0)
+  )
 }
 function cellFont(text: string) {
   const size = `min(19px, calc((var(--cell) - 6px) / ${textWidth(text)}))`
-  return `max(14px, ${size})`
+  return `max(var(--min-digit), ${size})`
 }
 export function Field({
   value,
@@ -69,33 +75,33 @@ export function Field({
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const drag = useRef<{ x: number; v: number; moved: boolean } | null>(null)
-  const valid = (s: string) =>
-    s.trim() !== '' &&
-    Number.isFinite(Number(s)) &&
-    Math.abs(Number(s)) <= 1e9 &&
-    (Number(s) === 0 || Math.abs(Number(s)) >= 1e-12)
-  const str = draft ?? fmt(value, 4)
+  const startValue = useRef(value)
+  const fraction = fractionLabel(value)
+  const str = draft ?? fraction?.replace('-', '−') ?? fmt(value, 4)
   return (
     <input
       type="text"
-      inputMode="decimal"
+      inputMode="text"
       aria-label={label}
-      aria-invalid={draft !== null && !valid(draft)}
+      aria-invalid={draft !== null && parseEntry(draft) === null}
       className={'number ' + (active ? 'active' : '') + (measured ? ' measured' : '')}
       style={{ fontSize: cellFont(str) }}
-      title={label + ' · ' + fmt(value, 4) + ' · Drag left or right, or type'}
+      title={
+        label + ' · ' + (fraction ?? fmt(value, 4)) + ' · Drag or enter a number or fraction, e.g. 1/3'
+      }
       value={str}
       onPointerEnter={hover}
       onPointerLeave={leave}
       onFocus={(e) => {
         editing(true)
-        setDraft(String(value))
-        const el = e.target
-        requestAnimationFrame(() => {
-          if (el === document.activeElement) el.select()
-        })
+        startValue.current = value
+        // Replace display formatting (including the minus sign) before selecting
+        // so the first keystroke or paste replaces the entire editable value.
+        flushSync(() => setDraft(fraction ?? String(value)))
+        e.currentTarget.select()
       }}
       onBlur={() => {
+        if (draft !== null && parseEntry(draft) === null) onChange(startValue.current)
         editing(false)
         setDraft(null)
         leave()
@@ -103,7 +109,8 @@ export function Field({
       onChange={(e) => {
         const s = e.target.value.replace(/−/g, '-').replace(',', '.')
         setDraft(s)
-        if (valid(s)) onChange(Number(s))
+        const next = parseEntry(s)
+        if (next !== null) onChange(next)
       }}
       onPointerDown={(e) => {
         if (e.button !== 0 || document.activeElement === e.currentTarget) return
@@ -131,6 +138,7 @@ export function Field({
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === 'Escape') {
+          if (e.key === 'Escape') onChange(startValue.current)
           e.currentTarget.blur()
           if (e.key === 'Enter') pin()
         }
@@ -163,7 +171,7 @@ export function MatrixBox({
   edit?: (i: number, j: number, n: number) => void
 }) {
   // Reserve enough room for four significant figures even on a narrow phone.
-  const minCell = Math.ceil(Math.max(...data.flat().map((n) => textWidth(fmt(n, 4)))) * 14 + 6)
+  const longest = Math.max(...data.flat().map((n) => textWidth((edit && fractionLabel(n)) || fmt(n, 4))))
   const m = data.length,
     n = data[0].length
   const activeR = (i: number) => focus.row === i || !!focus.rows?.includes(i)
@@ -183,10 +191,11 @@ export function MatrixBox({
       style={
         {
           gridTemplateColumns: 'repeat(' + n + ',var(--cell))',
-          '--cell': 'max(var(--compact-cell), ' + minCell + 'px)',
+          '--cell': `max(var(--compact-cell), ${longest} * var(--min-digit) + 6px)`,
         } as React.CSSProperties
       }
     >
+      <span className="matrix-name">{name === 'b' ? 'Ax' : name}</span>
       {name === 'A' && (
         <>
           {range(m).map((i) => (

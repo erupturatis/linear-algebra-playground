@@ -1,7 +1,7 @@
 // Run with the Astro development server on port 4397.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
-import { lessonAt } from '../src/lessons.ts'
+import { frameState, lessonAt } from '../src/lessons.ts'
 import { shareHash } from '../src/share.ts'
 import { planeFrame } from '../recording/plane.ts'
 
@@ -19,13 +19,13 @@ try {
     await page.addInitScript(() => {
       window.playgroundRecorder = {}
     })
-    await page.goto('http://127.0.0.1:4397/work/linear-algebra/')
+    // The old plane-only link still opens the recorder's clean plane.
+    await page.goto(
+      'http://127.0.0.1:4397/work/linear-algebra/' + shareHash(frameState(planeFrame('plane-full', 0))),
+    )
     await page.waitForFunction(() => window.playgroundRecorder.seek !== undefined)
     const click = (name) => page.getByRole('button', { name, exact: typeof name === 'string' }).click()
-    await click('Examples')
-    await click(/^A plane in 3D/)
-    await click('View')
-    await click('Plane only')
+    await page.waitForFunction(() => document.querySelectorAll('svg.plot').length === 1)
     await page.keyboard.press('c')
     await page.mouse.move(2, 2)
     const plot = page.locator('svg.plot')
@@ -50,8 +50,9 @@ try {
     await page.mouse.up()
     assert.notEqual(await points(), start)
     await page.keyboard.press('c')
-    await click('View')
-    await click('Plane only')
+    await click('Restore both panels')
+    await click('Expand columns')
+    await page.keyboard.press('Escape')
     const tip = plot.locator('.grab-tip').first()
     await tip.hover()
     const before = await tip.boundingBox()

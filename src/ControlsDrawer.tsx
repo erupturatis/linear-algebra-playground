@@ -4,20 +4,21 @@ import './drawer.css'
 
 export type Credit = {
   name: string
+  guideId?: string
   shortName?: string
   avatar?: string
   links: readonly { platform: 'X' | 'YouTube' | 'GitHub'; label: string; href: string }[]
 }
 
 function Byline({ credit }: { credit: Credit }) {
+  const author = credit.shortName ?? credit.name
   return (
     <nav className="lab-credit" aria-label={'More from ' + credit.name}>
       {credit.links.map(({ platform, label, href }) => (
         <a
           key={href}
           href={href}
-          aria-label={label}
-          title={label}
+          aria-label={platform === 'X' ? author + ' · ' + label : label}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -33,6 +34,10 @@ function Byline({ credit }: { credit: Credit }) {
           ) : (
             <Github size={17} strokeWidth={1.6} aria-hidden="true" />
           )}
+          {platform === 'X' && <span className="credit-name">{author}</span>}
+          <span className="credit-tip" aria-hidden="true">
+            {label}
+          </span>
         </a>
       ))}
     </nav>
@@ -190,7 +195,6 @@ export function PlaygroundDock({
             <a href={backHref} className="lab-back" aria-label="Back to Work" title="Back to Work">
               <ArrowLeft size={16} />
               <span className="work-label">Work</span>
-              <span className="lab-title">Linear algebra</span>
             </a>
           )}
           {open && credit && <Byline credit={credit} />}

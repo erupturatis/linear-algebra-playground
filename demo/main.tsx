@@ -8,11 +8,12 @@ createRoot(document.getElementById('root')!).render(
     backHref="https://eugenbarbulescu.com/work/"
     credit={{
       name: 'Eugen Bărbulescu',
+      shortName: '@Erupturatis_',
       links: [
         { platform: 'X', label: 'Project updates on X', href: 'https://x.com/Erupturatis_' },
         {
           platform: 'YouTube',
-          label: 'Visualizations on YouTube',
+          label: 'Watch more visualizations on YouTube',
           href: 'https://www.youtube.com/@Erupturatis',
         },
         {

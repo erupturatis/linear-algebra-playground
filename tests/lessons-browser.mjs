@@ -74,8 +74,23 @@ try {
     assert.equal(await slider.isVisible(), false)
     await page.keyboard.press('c')
     await checkLinks()
+    const checkProjection = async (behind) => {
+      if (behind) await page.locator('.arrow .behind-plane').first().waitFor({ state: 'attached' })
+      assert.match(await page.locator('svg.plot').getAttribute('aria-label'), /^Row and column vectors/)
+      assert.equal(await page.locator('g.projection').count(), 1)
+      assert.equal(await page.locator('.arrow .behind-plane').count(), behind ? 1 : 0)
+    }
+    await visit('projection-motion', 2)
+    await checkProjection(false)
+    const sampleTimes = {
+      'orbit-image': 6,
+      'projection-motion': 6,
+      'projection-line': 13.5,
+      'matrix-action': 28.5,
+      'row-span': 0.7,
+    }
     for (const id of Object.keys(titles)) {
-      const time = id === 'orbit-image' ? 6 : id === 'matrix-action' ? 28.5 : id === 'row-span' ? 0.7 : 3
+      const time = sampleTimes[id] ?? 3
       await visit(id, time)
       const expected = lessonAt(id, time).state
       await page.evaluate(
@@ -85,8 +100,14 @@ try {
       if (expected.trace) await page.locator('.circle-trace').first().waitFor({ state: 'attached' })
       if (process.env.PREVIEW_DIR && ['orbit-image', 'matrix-action', 'circle', 'kernel'].includes(id))
         await page.screenshot({ path: process.env.PREVIEW_DIR + '/' + id + '-' + width + '.png' })
+      const projection = id === 'projection-motion' || id === 'projection-line'
+      if (projection) await checkProjection(id === 'projection-motion')
       await click('Explore matrix')
       await page.locator('.editor').waitFor()
+      if (projection) {
+        await checkProjection(id === 'projection-motion')
+        assert.equal(await page.locator('g[data-target="x"] .grab-tip').count(), 1)
+      }
       const editor = await share()
       const state = readShare(new URL(editor).hash)
       assert.equal(JSON.stringify(state.a), JSON.stringify(expected.a))

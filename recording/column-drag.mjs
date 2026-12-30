@@ -23,21 +23,21 @@ export const startHash = shareHash({
 })
 
 // Fit exactly one revolution of the app's Auto rotate into the clip.
-const turn = 360000 / degreesPerSecond
 export const dragDuration = 12
+const orbitRate = 360 / (degreesPerSecond * dragDuration)
 
 // The only edit is a drag of c3 in the 2D plot. Shift bypasses intermediate
 // grid snaps. Both plots, coordinates and rank notices come from the live UI.
 export async function columnDrag(page) {
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.waitForFunction(() => document.querySelector('.rank')?.innerText === 'Rank 1')
-  await button('View').click()
+  await button('More controls').click()
   const origin = new Date('2026-01-01T00:00:00Z')
   await page.clock.install({ time: origin })
   await page.clock.pauseAt(new Date(+origin + 1000))
-  await page.evaluate(() => {
-    window.playgroundRecorder = { continuousOrbit: true }
-  })
+  await page.evaluate((orbitRate) => {
+    window.playgroundRecorder = { orbitRate }
+  }, orbitRate)
   await button('Auto rotate').dispatchEvent('click')
   await page.keyboard.press('Escape')
   await button('Enter fullscreen').dispatchEvent('click')
@@ -67,7 +67,7 @@ export async function columnDrag(page) {
     [7.25, 9.6],
   ]
   return async (time) => {
-    const tick = Math.round((time / dragDuration) * turn)
+    const tick = Math.round(time * 1000)
     if (tick < elapsed) throw Error('Capture column-drag in chronological order')
     while (stroke < strokes.length && time > strokes[stroke][0]) {
       const [from, to] = strokes[stroke]

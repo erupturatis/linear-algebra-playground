@@ -1,7 +1,7 @@
 import { examples, type Example } from './presets.ts'
 import type { Camera } from './shared'
 import type { Plot } from './playback'
-import type { Matrix, Vec } from './math'
+import { isEntry, type Matrix, type Vec } from './math.ts'
 
 export type SceneState = {
   trace?: boolean
@@ -23,7 +23,15 @@ export type SceneState = {
 const prefix = '#v1='
 export function shareHash(state: SceneState) {
   const { a, x, example, multiply, layers, fixedRange, plot, swapped, ratio, cams } = state
-  const mode = !multiply ? 'matrix' : layers.projection ? 'projection' : layers.basis ? 'basis' : 'dots'
+  const mode = !multiply
+    ? 'matrix'
+    : layers.projection
+      ? 'projection'
+      : layers.basis
+        ? 'basis'
+        : layers.dots
+          ? 'dots'
+          : 'transform'
   const cameras = cams.map(({ angle, tilt, zoom, planeOnly, sceneScale }) => [
     angle,
     tilt,
@@ -41,7 +49,7 @@ export function shareHash(state: SceneState) {
 const within = (n: unknown, min: number, max: number): n is number =>
   typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max
 const vector = (v: unknown): v is Vec =>
-  Array.isArray(v) && v.length >= 1 && v.length <= 3 && v.every((n) => within(n, -1e9, 1e9))
+  Array.isArray(v) && v.length >= 1 && v.length <= 3 && v.every(isEntry)
 
 function validCamera(c: unknown) {
   return (
@@ -84,9 +92,10 @@ export function readShare(hash: string): SceneState | null {
       a.length < 1 ||
       a.length > 3 ||
       !a.every((row) => vector(row) && row.length === x.length) ||
-      !['matrix', 'basis', 'dots', 'projection'].includes(mode) ||
+      !['matrix', 'basis', 'dots', 'projection', 'transform'].includes(mode) ||
       !within(fixedRange, 1, 1e20) ||
-      !['Both', 'Rows', 'Columns'].includes(plot) ||
+      !['Both', 'Joint', 'Rows', 'Columns'].includes(plot) ||
+      (plot === 'Joint' && a.length !== x.length) ||
       typeof swapped !== 'boolean' ||
       !within(ratio, 0, 100) ||
       !Array.isArray(cameras) ||

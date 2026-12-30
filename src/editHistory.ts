@@ -4,6 +4,14 @@ export class EditHistory<T> {
   private future: T[] = []
   private grouped = false
 
+  get canUndo() {
+    return this.past.length > 0
+  }
+
+  get canRedo() {
+    return this.future.length > 0
+  }
+
   begin() {
     this.grouped = false
   }

@@ -1,5 +1,5 @@
 #matrix-playground {
-  --green: #84dcb6;
+  --green: #a0dfcd;
   --cell: clamp(48px, 4vw, 60px);
   --row: 33px;
   --gutter: clamp(18px, 2.4vw, 46px);
@@ -160,36 +160,7 @@
     display: none;
   }
   .editor {
-    animation: drawer-in 0.18s ease-out;
-    margin-top: 7px;
     display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: center;
-    justify-content: center;
-    gap: 12px 26px;
-    padding: 16px 30px 19px 22px;
-    width: calc(352px + 3 * var(--cell));
-    max-height: calc(100dvh - 90px);
-    overflow: auto;
-    max-width: 100%;
-  }
-  .editor:has(.factor) {
-    width: calc(469px + 5 * var(--cell));
-  }
-  .shape {
-    align-self: start;
-    margin-top: 5px;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-    font-size: 13px;
-    color: var(--soft);
-    border-right: 1px solid var(--line);
-    padding-right: 19px;
-  }
-  .stepper {
-    display: grid;
-    grid-template-columns: 60px 27px 19px 27px;
     align-items: center;
   }
   .stepper button {
@@ -212,11 +183,6 @@
     text-align: center;
     color: var(--ink);
   }
-  .shape .rank {
-    font: 12px var(--mono);
-    color: var(--mute);
-    margin-top: 4px;
-  }
   .notice:not(:empty) {
     position: absolute;
     bottom: 50px;
@@ -238,12 +204,6 @@
     justify-content: center;
     gap: 26px;
     font-size: 19px;
-  }
-  .equation {
-    padding-top: 19px;
-  }
-  .symbol {
-    margin-right: 18px;
   }
   .matrix {
     display: grid;
@@ -285,7 +245,7 @@
     transition: background 0.12s;
   }
   .number {
-    background: rgba(157, 180, 255, 0.047);
+    background: rgba(157, 180, 255, 0.032);
   }
   .number:hover,
   .number.active,
@@ -310,7 +270,7 @@
   }
   .row-tag,
   .col-tag,
-  .factor > span {
+  .matrix-name {
     position: absolute;
     font:
       italic 16px KaTeX_Math,
@@ -320,7 +280,7 @@
     line-height: 1;
   }
   .col-tag,
-  .factor > span {
+  .matrix-name {
     top: -29px;
     height: 26px;
   }
@@ -345,7 +305,7 @@
   }
   &.dots .A .number.measured,
   &.dots .result.active {
-    background: #84dcb616;
+    background: #a0dfcd16;
     color: var(--green);
   }
   &.dots .result {
@@ -478,12 +438,7 @@
     font-size: 13px;
   }
   .legend .null {
-    --check: #ec9095;
-  }
-  .factor:has(.products) > span {
-    left: 0;
-    width: var(--cell);
-    text-align: center;
+    --check: #d28d93;
   }
   .products {
     display: grid;
@@ -523,13 +478,15 @@
   }
 
   .context,
+  .space-layer,
+  .null-layer,
+  .eigen-line,
   .vector-text,
   .projection,
   .arrow,
   .term {
     transition: opacity 0.15s;
   }
-  .rank,
   .factor {
     animation: matrix-in 0.3s ease-out;
   }
@@ -641,41 +598,6 @@
     .toolbar button {
       padding-inline: 8px;
     }
-    .editor,
-    .editor:has(.factor) {
-      width: max-content;
-      grid-template-columns: 1fr;
-      gap: 6px;
-      padding: 10px 16px 14px;
-      min-width: 0;
-      max-height: none;
-    }
-    .shape {
-      margin-top: 0;
-      flex-direction: row;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      padding: 0;
-      border: 0;
-      font-size: 12px;
-    }
-    .shape .rank {
-      margin-top: 0;
-    }
-    .stepper {
-      grid-template-columns: auto 24px 17px 24px;
-    }
-    .stepper button {
-      height: 27px;
-    }
-    .equation {
-      padding-left: 32px;
-      gap: 22px;
-    }
-    .symbol {
-      display: none;
-    }
     .notice:not(:empty) {
       bottom: 44px;
     }
@@ -685,9 +607,6 @@
   #matrix-playground {
     /* Fit all five columns of a 3×3 product between the brackets. */
     --cell: clamp(33px, 20vw - 32px, 44px);
-    .equation {
-      gap: 19px;
-    }
     .toolbar {
       gap: 0;
       padding: 3px;
@@ -704,14 +623,6 @@
     .products {
       display: none;
     }
-    .shape {
-      gap: 7px;
-    }
-    .editor,
-    .editor:has(.factor) {
-      width: calc(100vw - 24px);
-      padding-inline: 8px;
-    }
   }
 }
 @media (max-width: 380px) {
@@ -722,9 +633,6 @@
     }
     .toolbar {
       font-size: 11.5px;
-    }
-    .shape .rank {
-      display: none;
     }
   }
 }

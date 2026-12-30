@@ -13,6 +13,29 @@ import {
 } from '../src/projection.ts'
 import { fps } from '../recording/timeline.ts'
 
+test('only the part behind the visible plane is dashed, from either side', () => {
+  const normal = [0, 0, 1]
+  const origin = [0, 0, 0]
+  for (const sign of [1, -1]) {
+    const camera = projection3D({ angle: sign === 1 ? 0 : Math.PI, tilt: 0 }, 100, 640)
+    const corners = camera.panel(eye(3).slice(0, 2)).corners
+    const front = [-1, 0, sign]
+    const rear = [1, 0, -sign]
+    assert.equal(camera.hiddenInterval(origin, front, normal, corners), null)
+    assert.equal(camera.hiddenInterval(origin, [1, 0, 0], normal, corners), null)
+    assert.deepEqual(camera.hiddenInterval(origin, rear, normal, corners), [0, 1])
+    const [start, end] = camera.hiddenInterval(origin, [10, 0, -sign], normal, corners)!
+    assert.equal(start, 0)
+    assert.ok(end > 0 && end < 1)
+    const [cut, finish] = camera.hiddenInterval(front, rear, normal, corners)!
+    const a = norm(camera.project(front))
+    const b = norm(camera.project(rear))
+    assert.ok(Math.abs(cut - a / (a + b)) < 1e-10)
+    assert.equal(finish, 1)
+    assert.deepEqual(camera.hiddenInterval(front, rear, scale(normal, -1), corners), [cut, finish])
+  }
+})
+
 test('plane studies share the native camera scale and change azimuth uniformly', () => {
   const opening = planeFrame('plane-a', 0).cameras![1]
   for (const id of [

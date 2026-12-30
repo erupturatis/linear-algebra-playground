@@ -1,7 +1,7 @@
 // Run against the local Astro development site. Set PREVIEW_DIR to keep screenshots.
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
-import { examples } from '../src/presets.ts'
+import { exampleGroups } from '../src/presets.ts'
 import { chromium } from 'playwright-core'
 
 const dir = process.env.PREVIEW_DIR
@@ -56,10 +56,12 @@ try {
     [844, 390],
     [940, 420],
     [940, 620],
+    [1040, 640],
     [1080, 640],
     [1081, 640],
     [1090, 710],
     [1140, 990],
+    [1161, 830],
     [1221, 830],
     [1440, 900],
   ]
@@ -81,9 +83,13 @@ try {
         Math.abs(panes[0].width - panes[1].width) > 1
       )
         problems.push('divider is off center')
+      const work = document.querySelector('.lab-back .work-label')
+      if (!work?.offsetWidth || work.textContent !== 'Work') problems.push('missing Work label')
+      const byline = document.querySelector('.lab-credit a[href*="x.com/"] .credit-name')
+      if (byline?.textContent !== '@Erupturatis_') problems.push('wrong X handle')
+      if (innerWidth >= 1040 && (!byline?.offsetWidth || byline.scrollWidth > byline.clientWidth))
+        problems.push('missing or clipped author name')
       if (innerWidth >= 940) {
-        const title = document.querySelector('.lab-title')
-        if (!title.offsetWidth) problems.push('missing title')
         const nav = document.querySelector('.lab-navigation').getBoundingClientRect()
         const tools = document.querySelector('.toolbar').getBoundingClientRect()
         const actions = document.querySelector('.drawer-actions').getBoundingClientRect()
@@ -161,8 +167,14 @@ try {
         )
         assert.deepEqual(await plotBounds(), initial, width + ' ' + name + ' shifted plots')
         if (width === 390) await snap('mobile-' + name.split(' ')[0])
-        if (name === 'Matrix') await button(name).click()
-        else await page.mouse.click(Math.max(1, panel.x - 4), 87)
+        if (name === 'Matrix') {
+          assert.deepEqual(await menu.locator('.stepper > span').allInnerTexts(), ['Rows', 'Columns'])
+          assert.ok(
+            await menu.evaluate((el) => el.scrollWidth <= el.clientWidth),
+            'Matrix overflow at ' + width,
+          )
+          await button(name).click()
+        } else await page.mouse.click(Math.max(1, panel.x - 4), 87)
         assert.equal(await button(name).getAttribute('aria-expanded'), 'false')
       }
     }
@@ -193,6 +205,21 @@ try {
   await divider.dblclick()
   assert.equal(await divider.getAttribute('aria-valuenow'), '50')
   await page.setViewportSize({ width: 1140, height: 990 })
+  const youtube = page.getByRole('link', { name: 'Watch more visualizations on YouTube' }).first()
+  const tooltip = youtube.locator('.credit-tip')
+  await youtube.hover()
+  await tooltip.waitFor({ state: 'visible' })
+  assert.equal(await tooltip.innerText(), 'Watch more visualizations on YouTube')
+  await page.mouse.move(10, 400)
+  await tooltip.waitFor({ state: 'hidden' })
+  const sceneUrl = page.url()
+  await button('More controls').click()
+  await button('About this playground').click()
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'matrix-guide')
+  assert.ok(await page.evaluate(() => scrollY > 0))
+  await button('↑ Back to playground').click()
+  assert.equal(await page.evaluate(() => scrollY), 0)
+  assert.equal(page.url(), sceneUrl)
   const initialBounds = await plotBounds()
   assert.equal(initialBounds.length, 2)
   for (const name of ['Matrix', 'Examples', 'View', 'More controls']) {
@@ -200,13 +227,30 @@ try {
     await page.locator('.editor:not([hidden]), .toolbar .popup').waitFor()
     assert.deepEqual(await plotBounds(), initialBounds, name + ' moved the plots')
     if (name === 'Examples') {
-      assert.equal(await page.locator('.examples section').count(), 4)
-      assert.equal(await page.locator('.examples button').count(), examples.length)
+      assert.equal(await page.locator('.examples section').count(), 2)
+      assert.equal(await page.locator('.examples button').count(), 12)
+      assert.equal(await page.locator('.examples button svg').count(), 0)
+      assert.equal(await page.locator('.examples button[title][aria-description]').count(), 12)
       assert.equal(await page.locator('.examples').getByText('Animations').count(), 0)
+      const space = (n) => 'ℝ' + '¹²³'[n - 1]
+      assert.deepEqual(
+        await page.locator('.examples button').allTextContents(),
+        exampleGroups.flatMap((group) =>
+          group.entries.map(
+            ({ label, item }) => label + space(item.a[0].length) + ' → ' + space(item.a.length),
+          ),
+        ),
+      )
     }
     if (name === 'View') {
-      assert.equal(await page.locator('.plot-switch button[aria-current]').count(), 2)
-      assert.equal(await page.locator('.view-toggles button[aria-pressed]').count(), 3)
+      assert.equal(await page.locator('.views button[aria-current]').count(), 2)
+      assert.deepEqual(await page.locator('.plot-switch button').allInnerTexts(), [
+        'Separate',
+        'Overlay',
+      ])
+      assert.equal(await page.locator('.focus-list button small').count(), 4)
+      assert.equal(await page.locator('.views .focus-list .perspective').count(), 4)
+      assert.equal(await page.locator('.views button[aria-pressed]').count(), 2)
       assert.equal(await page.locator('.space-styles').count(), 0)
     }
     await snap('desktop-' + name.split(' ')[0])
@@ -249,8 +293,8 @@ try {
   await snap('matrix')
   await button('Examples').click()
   await button(/^A plane in 3D/).click()
-  await button('View').click()
-  await button('Plane only').click()
+  await button('Expand columns').click()
+  await page.keyboard.press('Escape')
   const poly = page.locator('svg.plot g.context[mask] polygon')
   await poly.waitFor()
   await page.mouse.move(110, 280)
@@ -272,7 +316,7 @@ try {
     expected,
   )
   assert.equal(await page.locator('svg.plot').count(), 1)
-  assert.equal(await page.locator('.arrow').count(), 0)
+  assert.ok((await page.locator('.arrow').count()) > 0)
   await page.evaluate(() => {
     navigator.clipboard.writeText = () => Promise.reject(new Error('Permission denied'))
   })
@@ -297,18 +341,54 @@ try {
   await phone.goto(url)
   const tap = (name) => phone.getByRole('button', { name, exact: true }).tap()
   await phone.locator('.drag-hint').waitFor()
+  assert.equal(await phone.locator('.drag-hint i').textContent(), 'r₃')
   await phone.evaluate(() => document.fonts.ready)
+  await phone.waitForFunction(() => {
+    const hint = document.querySelector('.drag-hint')?.getBoundingClientRect()
+    const labels = [...document.querySelectorAll('.axis-label')]
+    return hint && labels.length && labels.every((e) => e.getBoundingClientRect().top >= hint.bottom)
+  })
   if (dir) await phone.screenshot({ path: dir + '/phone.png', animations: 'disabled' })
   await tap('Matrix')
   await phone.locator('.editor input').first().waitFor()
   assert.equal(await phone.locator('.drag-hint').count(), 0)
+  assert.equal(await phone.locator('.mapping-size').innerText(), 'ℝ³ → ℝ³')
+  assert.equal(await phone.locator('.rank').innerText(), 'Rank 2')
+  await tap('Remove row')
+  assert.equal(await phone.locator('.mapping-size').innerText(), 'ℝ³ → ℝ²')
   await tap('Add row')
+  assert.equal(await phone.locator('.mapping-size').innerText(), 'ℝ³ → ℝ³')
+  assert.equal(await phone.locator('.rank').innerText(), 'Rank 2')
   assert.equal(await phone.locator('.editor .A input').count(), 9)
   await tap('View')
   await tap('Dot products')
   await tap('Matrix')
   assert.equal(await phone.locator('.editor .x input').count(), 3)
   assert.ok(await phone.locator('.editor').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  for (const input of await phone.locator('.equation input').all()) {
+    await input.fill('-0.93671')
+    await input.blur()
+  }
+  assert.equal(await phone.locator('.rank').innerText(), 'Rank 1')
+  assert.ok(await phone.locator('.editor').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  for (const [width, height] of [
+    [568, 320],
+    [844, 390],
+    [390, 844],
+  ]) {
+    await phone.setViewportSize({ width, height })
+    const editor = phone.locator('.editor')
+    await phone.waitForFunction(() => {
+      const el = document.querySelector('.editor')
+      return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight
+    })
+    // Wait for ResizeObserver to update the divider after orientation changes.
+    await phone.locator(width === 568 ? '.divider.fixed' : '.divider[role="separator"]').waitFor()
+    await tap('Matrix')
+    assert.equal(await phone.locator('.legend').count(), 0, 'Dot products stay in Matrix')
+    await tap('Matrix')
+    await editor.waitFor()
+  }
   await tap('Matrix')
   await tap('Enter fullscreen')
   await phone.locator('[data-sleep=true]').waitFor({ state: 'attached' })

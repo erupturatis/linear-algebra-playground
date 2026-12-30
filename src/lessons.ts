@@ -10,7 +10,7 @@ import {
   rowRange,
   rowSpanAt,
 } from './rowSpan.ts'
-import { lengths, motionAt, basisAt, type Motion } from './motions.ts'
+import { lengths, motionAt, basisAt, rankCollapse, shearArea, type Motion } from './motions.ts'
 import { homeView } from './projection.ts'
 import { examples } from './presets.ts'
 import { plotRange } from './math.ts'
@@ -31,10 +31,14 @@ export const titles: Record<Lesson, string> = {
   'row-volume': 'Two planes, one cube',
   'matrix-action': 'Rows to columns',
   'orbit-image': 'A circle collapses to a line',
+  'rank-collapse': 'When a matrix loses rank',
+  'shear-area': 'Area-preserving shear',
   circle: 'Stretch a circle',
   shear: 'Shear a circle',
   dots: 'Measure a circle with rows',
   shadow: 'Project along a normal',
+  'projection-motion': 'What an orthogonal projection keeps',
+  'projection-line': 'Orthogonal projection onto a line',
   line: 'Project along a line',
   kernel: 'Move in the null space',
   cancel: 'Cancel two columns',
@@ -76,15 +80,17 @@ export function frameState(frame: PlaygroundFrame): SceneState {
 export function lessonAt(id: Lesson, time: number) {
   if (Object.hasOwn(lengths, id)) {
     const construction = id === 'basis' ? basisAt(time) : undefined
+    const collapseMotion = id === 'rank-collapse' ? rankCollapse(time) : undefined
+    const shearMotion = id === 'shear-area' ? shearArea(time) : undefined
     const state = frameState(construction ?? motionAt(id as Motion, time))
-    if (id === 'orbit-image') state.hideNull = true
+    if (id === 'orbit-image' || id === 'projection-motion') state.hideNull = true
     // The side-view annotation is valid only during the filmed construction.
     // Keep the camera pose when editing, but let the editor place its own labels.
     if (construction) {
       delete state.cams[1].rightAngle
       delete state.cams[1].labelOffsets
     }
-    return { state, scene: null, action: null, construction }
+    return { state, scene: null, action: null, construction, collapseMotion, shearMotion }
   }
   const action = id === 'matrix-action' ? actionAt(time) : null
   const scene =
@@ -98,8 +104,10 @@ export function lessonAt(id: Lesson, time: number) {
     x: action?.x ?? [1, 1, 1],
     example: null,
     hideNull: !action?.nullSize,
-    multiply: !!action?.showInput,
-    layers: { dots: !both, basis: both, projection: false },
+    // When the weighted path ends, the last experiment edits rank.
+    // Open Subspaces so both cubes remain visible and draggable.
+    multiply: !!action?.showInput && !!action.paths,
+    layers: { dots: !both, basis: both && !!action?.paths, projection: false },
     fixedRange,
     plot: both ? 'Both' : 'Rows',
     swapped: false,
@@ -109,5 +117,12 @@ export function lessonAt(id: Lesson, time: number) {
       action ? { ...action.columnCamera, sceneScale } : homeView,
     ],
   }
-  return { state, scene, action, construction: undefined }
+  return {
+    state,
+    scene,
+    action,
+    construction: undefined,
+    collapseMotion: undefined,
+    shearMotion: undefined,
+  }
 }

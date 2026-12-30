@@ -25,15 +25,57 @@ try {
       await page.locator('.share-view').dispatchEvent('click')
       return readShare(new URL(await page.evaluate(() => window.copied)).hash)
     }
-    await click('Examples')
-    await page.locator('.examples button').filter({ hasText: 'Quarter turn' }).click()
-    await page.keyboard.press('Escape')
     const client = await page.context().newCDPSession(page)
+    if (touch) {
+      // The first finger can already have moved a tip before the pinch starts.
+      const before = await state()
+      const box = await page.locator('[data-target="r₃"] .grab-tip').boundingBox()
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      const first = (dx) => ({ id: 1, x: x + dx, y })
+      const second = { id: 2, x: x - 60, y }
+      const send = async (type, ...touchPoints) => {
+        await client.send('Input.dispatchTouchEvent', { type, touchPoints })
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+      }
+      await send('touchStart', first(0))
+      await send('touchMove', first(20))
+      assert.notDeepEqual((await state()).a, before.a)
+      await send('touchStart', first(20), second)
+      await send('touchMove', first(60), second)
+      const held = await state()
+      assert.deepEqual(held.a, before.a)
+      assert.ok(Math.abs(held.cams[0].zoom - 1.5) < 0.01)
+      assert.deepEqual(held.cams[1], before.cams[1])
+      await send('touchMove', first(-20), second)
+      await send('touchEnd')
+      const after = await state()
+      assert.ok(Math.abs(after.cams[0].zoom - 0.5) < 0.01)
+      assert.deepEqual(after.a, before.a)
+      assert.deepEqual(after.x, before.x)
+      assert.equal(await page.locator('.notice').textContent(), '')
+      await click('More controls')
+      assert.ok(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled())
+      await click('More controls')
+    }
+    await click('Examples')
+    await page.locator('.examples button').filter({ hasText: 'Rotation' }).click()
+    await page.keyboard.press('Escape')
+    await click('View')
+    await click('Separate')
+    await click('View')
+    await click('Linear combination')
     for (const [target, axis] of [
       ['c₁', 'x'],
       ['r₂', 'y'],
       ['x', 'x'],
     ]) {
+      if (target === 'r₂') {
+        await click('View')
+        await click('Dot products')
+      }
       const tip = page.locator('[data-target="' + target + '"] .grab-tip')
       const plot = page.locator('svg.plot').filter({ has: tip })
       if (touch) await tip.tap()

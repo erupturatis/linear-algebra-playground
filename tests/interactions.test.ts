@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EditHistory } from '../src/editHistory.ts'
 import { examples } from '../src/presets.ts'
+import { circleTrace } from '../src/motions.ts'
 import {
   chain,
   product,
@@ -28,6 +29,13 @@ test('the initial common plot scale contains every example over a full camera tu
     for (const vector of [...a, ...cols, x, product(a, x), ...chain(cols, x)]) {
       assert.ok(norm(vector) < radius, name)
     }
+  }
+})
+test('trace framing contains every image point, including when Ax starts at zero', () => {
+  for (const { a, x, name } of examples) {
+    if (x.length !== 2) continue
+    const radius = plotRange(a, x, true, false, true)
+    for (const point of circleTrace(a, x).flat()) assert.ok(norm(point) < radius, name)
   }
 })
 test('examples expose orthogonality, cancellation and rank loss', () => {

@@ -2,7 +2,7 @@ import type { Matrix, Vec } from './math'
 import type { Camera, Focus } from './shared'
 
 export type Panel = 'editor' | 'settings' | 'examples' | 'view'
-export type Plot = 'Both' | 'Rows' | 'Columns'
+export type Plot = 'Both' | 'Joint' | 'Rows' | 'Columns'
 
 // A complete frame can be requested directly without replaying prior gestures.
 export type PlaygroundFrame = {
@@ -10,7 +10,7 @@ export type PlaygroundFrame = {
   trace?: boolean
   a?: Matrix
   x?: Vec
-  mode?: 'matrix' | 'dots' | 'basis' | 'projection'
+  mode?: 'matrix' | 'transform' | 'dots' | 'basis' | 'projection'
   plot?: Plot
   ratio?: number
   swapped?: boolean

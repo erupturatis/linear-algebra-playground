@@ -1,5 +1,6 @@
 {
   "name": "linear-algebra-playground",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

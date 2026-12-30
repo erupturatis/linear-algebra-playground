@@ -1,14 +1,12 @@
+import type { Subject } from './views'
 import type { Matrix, Vec } from './math'
 
-export const exampleGroups = [
-  ['Transformations', 'Projections'],
-  ['Spaces and rank', 'Rows and columns'],
-] as const
-
 export type Example = {
-  group: (typeof exampleGroups)[number][number]
   name: string
   hint: string
+  stillHint?: string
+  subject: Subject
+  camera?: { angle: number; tilt: number }
   a: Matrix
   x: Vec
   layer: 'projection' | 'dots' | 'basis'
@@ -22,11 +20,21 @@ export const dependentRows = [
 ]
 export const dependentInput = [2, 1, -1]
 
+export const openingExample: Example = {
+  name: 'Three dependent vectors',
+  subject: 'matrix',
+  camera: { angle: -0.14, tilt: 0.42 },
+  hint: 'Drag r₃ off the plane to reveal a third dimension.',
+  a: dependentRows,
+  x: dependentInput,
+  layer: 'basis',
+}
+
 // From familiar transformations to orthogonality and loss of rank.
 export const examples: Example[] = [
   {
-    group: 'Transformations',
     name: 'Identity',
+    subject: 'transform',
     hint: 'Every direction and length is preserved.',
     a: [
       [1, 0],
@@ -36,9 +44,9 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Transformations',
     name: 'Quarter turn',
-    hint: 'Follow the basis vectors through a 90° turn. The length of x stays the same.',
+    subject: 'transform',
+    hint: 'Drag x and watch Ax stay a quarter turn ahead.',
     a: [
       [0, -1],
       [1, 0],
@@ -47,9 +55,9 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Transformations',
     name: 'Mirror across y = x',
-    hint: 'Exchange the two coordinates. A second reflection recovers x.',
+    subject: 'transform',
+    hint: 'Drag x onto either diagonal.',
     a: [
       [0, 1],
       [1, 0],
@@ -58,9 +66,9 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Transformations',
     name: 'Area-preserving shear',
-    hint: 'The columns tilt the unit square into a parallelogram of equal area.',
+    subject: 'circle',
+    hint: 'Move x along the circle. Watch the ellipse.',
     a: [
       [1, 1],
       [0, 1],
@@ -69,9 +77,9 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Transformations',
     name: 'Stretch and squeeze',
-    hint: 'Double one coordinate and halve the other. The area stays constant.',
+    subject: 'circle',
+    hint: 'Compare the horizontal and vertical radii.',
     a: [
       [2, 0],
       [0, 0.5],
@@ -80,9 +88,9 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Spaces and rank',
     name: 'A plane in 3D',
-    hint: 'Add two weighted columns to reach any point on the plane z = x + y.',
+    subject: 'circle',
+    hint: 'Drag x around the circle. Ax stays on the plane.',
     a: [
       [1, 0],
       [0, 1],
@@ -91,18 +99,12 @@ export const examples: Example[] = [
     x: [2, -1],
     layer: 'basis',
   },
+  openingExample,
   {
-    group: 'Spaces and rank',
-    name: 'Three dependent vectors',
-    hint: 'The third row is the sum of the first two. Drag its X handle to leave their plane.',
-    a: dependentRows,
-    x: dependentInput,
-    layer: 'basis',
-  },
-  {
-    group: 'Spaces and rank',
     name: 'Collapse to a line',
-    hint: 'The second row doubles the first. Every output lies on the line y = 2x.',
+    subject: 'transform',
+    camera: { angle: 2.45, tilt: 0.42 },
+    hint: 'Move x in 3D. Ax stays on the line.',
     a: [
       [1, -1, 2],
       [2, -2, 4],
@@ -111,8 +113,8 @@ export const examples: Example[] = [
     layer: 'dots',
   },
   {
-    group: 'Rows and columns',
     name: 'First differences',
+    subject: 'dots',
     hint: 'Adding the same constant to every entry leaves both differences unchanged.',
     a: [
       [-1, 1, 0],
@@ -122,9 +124,9 @@ export const examples: Example[] = [
     layer: 'dots',
   },
   {
-    group: 'Projections',
     name: 'Project onto a line',
-    hint: 'Drop x onto the blue line. Moving x parallel to the red line leaves Ax fixed.',
+    subject: 'transform',
+    hint: 'Move x perpendicular to the line. Ax stays put.',
     a: [
       [0.8, 0.4],
       [0.4, 0.2],
@@ -133,9 +135,10 @@ export const examples: Example[] = [
     layer: 'projection',
   },
   {
-    group: 'Projections',
     name: 'Project onto a plane',
-    hint: 'Project x onto a tilted plane. The dotted segment is parallel to the red normal.',
+    camera: { angle: Math.PI / 6, tilt: Math.PI / 16 },
+    subject: 'transform',
+    hint: 'Drag x and watch Ax slide along the plane.',
     // I − nnᵀ/(nᵀn), with n = (1, −2, 1).
     a: [
       [5 / 6, 1 / 3, -1 / 6],
@@ -146,9 +149,9 @@ export const examples: Example[] = [
     layer: 'projection',
   },
   {
-    group: 'Rows and columns',
     name: 'Orthogonal rows',
-    hint: 'Move x parallel to one row. The other row measures zero.',
+    subject: 'dots',
+    hint: 'Align x with a row. The other reads zero.',
     a: [
       [1, 2],
       [-2, 1],
@@ -157,9 +160,10 @@ export const examples: Example[] = [
     layer: 'dots',
   },
   {
-    group: 'Rows and columns',
     name: 'Identical columns',
-    hint: 'Equal and opposite weights cancel because both columns are the same.',
+    subject: 'basis',
+    hint: 'Try More → Replay addition to see the cancellation.',
+    stillHint: 'Drag x off the diagonal to break the cancellation.',
     a: [
       [2, 2],
       [1, 1],
@@ -168,8 +172,8 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Rows and columns',
     name: 'Repeated rows',
+    subject: 'dots',
     hint: 'Two identical measurements force the output onto the diagonal.',
     a: [
       [1, -1],
@@ -179,9 +183,9 @@ export const examples: Example[] = [
     layer: 'dots',
   },
   {
-    group: 'Spaces and rank',
     name: 'Nearly singular',
-    hint: 'Change 1.05 to 1. The last independent direction disappears.',
+    subject: 'circle',
+    hint: 'In Matrix, change 1.05 to 1. Watch the rank.',
     a: [
       [1, 1],
       [1, 1.05],
@@ -190,8 +194,8 @@ export const examples: Example[] = [
     layer: 'basis',
   },
   {
-    group: 'Spaces and rank',
     name: 'Zero matrix',
+    subject: 'matrix',
     hint: 'Every input maps to the origin.',
     a: [
       [0, 0],
@@ -201,8 +205,9 @@ export const examples: Example[] = [
     layer: 'dots',
   },
   {
-    group: 'Transformations',
     name: '120° about the diagonal',
+    camera: { angle: 0.1, tilt: Math.PI / 7 },
+    subject: 'transform',
     hint: 'Cycle the coordinates. The line through (1, 1, 1) stays fixed.',
     a: [
       [0, 0, 1],
@@ -213,3 +218,39 @@ export const examples: Example[] = [
     layer: 'basis',
   },
 ]
+
+// Display names and order can change without renaming presets used by
+// shared URLs, lessons and the recorder.
+const menu = [
+  {
+    title: 'Transformations',
+    entries: [
+      ['Rotation', 'Quarter turn'],
+      ['Reflection', 'Mirror across y = x'],
+      ['Shear', 'Area-preserving shear'],
+      ['Stretch and squeeze'],
+      ['Project onto a line'],
+      ['Project onto a plane'],
+    ],
+  },
+  {
+    title: 'Spaces and rank',
+    entries: [
+      ['A plane in 3D'],
+      ['Dependent vectors', 'Three dependent vectors'],
+      ['Collapse to a line'],
+      ['Nearly singular'],
+      ['Orthogonal rows'],
+      ['Identical columns'],
+    ],
+  },
+] as const
+
+export const exampleGroups = menu.map(({ title, entries }) => ({
+  title,
+  entries: entries.map(([label, name = label]) => {
+    const item = examples.find((e) => e.name === name)
+    if (!item) throw new Error('Unknown example: ' + name)
+    return { label, item }
+  }),
+}))

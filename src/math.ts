@@ -1,5 +1,35 @@
 export type Vec = number[]
 export type Matrix = Vec[]
+// Every value the editor accepts must survive a share-link round trip.
+export const isEntry = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e9
+// Accept decimal or scientific notation and a single fraction. Never
+// approximate an entered decimal by a fraction: that can change the rank.
+export function parseEntry(raw: string) {
+  const parts = raw
+    .replace(/−/g, '-')
+    .replaceAll(',', '.')
+    .split('/')
+    .map((s) => s.trim())
+  if (
+    parts.length > 2 ||
+    parts.some(
+      (s) => !/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(s) || !Number.isFinite(Number(s)),
+    )
+  )
+    return null
+  const value = Number(parts[0]) / Number(parts[1] ?? 1)
+  return isEntry(value) && (value === 0 || Math.abs(value) >= 1e-12) ? value : null
+}
+
+// Keep short fractions legible when rounding would hide precision.
+export function fractionLabel(value: number) {
+  if (Number(value.toPrecision(4)) === value) return
+  for (let d = 2; d <= 24; d++) {
+    const n = Math.round(value * d)
+    if (n / d === value && Math.abs(n) < 1000) return n + '/' + d
+  }
+}
 export const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 export const axis = (n: number, k: number) => range(n).map((i) => Number(i === k))
 export const zero = (n: number) => axis(n, -1)
@@ -282,14 +312,23 @@ export function resizeEntries(
 
 // A single world radius for both plots, including intermediate column sums.
 // Sample only on load or explicit fit, never while editing or orbiting.
-export function plotRange(a: Matrix, x: Vec, multiply = true, paths = true) {
+export function plotRange(a: Matrix, x: Vec, multiply = true, paths = true, trace = false) {
   const columns = transpose(a)
   const points = [...a, ...columns]
+  let traceRadius = 0
   if (multiply) {
     points.push(x, product(a, x))
     if (paths) points.push(...chain(columns, x))
+    if (trace && columns.length === 2) {
+      // The longest radius of the image of the circle is |x| times the
+      // largest singular value of A. AᵀA is just 2×2, even for 3D output.
+      const [u, v] = columns
+      const p = dot(u, u),
+        q = dot(v, v)
+      traceRadius = norm(x) * Math.sqrt((p + q + Math.hypot(p - q, 2 * dot(u, v))) / 2)
+    }
   }
-  return Math.max(1, ...points.map(norm)) * 1.05
+  return Math.max(1, traceRadius, ...points.map(norm)) * 1.05
 }
 
 // Interpolate the actual entries so every intermediate output is still A times x.

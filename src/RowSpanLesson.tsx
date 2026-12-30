@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Pause, Play, RotateCcw, X } from 'lucide-react'
+import { sceneView, subjectOf, diagramSpaces } from './views'
 import { Scene } from './Scene'
 import { MathText } from './shared'
 import { rowRange, outputRange } from './rowSpan'
@@ -39,42 +40,77 @@ function MotionPlots({
   drawTrace,
   time,
   construction,
+  collapseMotion,
+  shearMotion,
 }: {
   construction: ReturnType<typeof lessonAt>['construction']
+  collapseMotion: ReturnType<typeof lessonAt>['collapseMotion']
+  shearMotion: ReturnType<typeof lessonAt>['shearMotion']
   state: SceneState
   drawTrace: boolean
   time: number
 }) {
-  const { a, x, plot, layers, cams, fixedRange } = state
+  const { a, x, plot, cams, fixedRange } = state
   const b = product(a, x)
   const paths = state.trace
     ? circleTrace(a, x, drawTrace ? Math.min(1, time / 3, (durations['orbit-image'] - time) / 1.6) : 1)
     : null
   const sides = spaces(a).sides
+  const view = sceneView(subjectOf(state), plot, a, sides, paths?.[1])
   return (
     <div className="motion-plots" data-paired={plot === 'Both'}>
       {[0, 1].map((side) => {
-        if (side === 0 ? plot === 'Columns' : plot === 'Rows') return null
-        const { basis, complement } = sides[side]
+        if (side === 0 ? plot === 'Columns' : plot === 'Rows' || plot === 'Joint') return null
+        const special = construction || collapseMotion || shearMotion
+        const { basis, complement, visible } = diagramSpaces(
+          special || cams[side].planeOnly ? 'matrix' : view.subject,
+          plot,
+          side,
+          sides,
+          !!state.hideNull,
+        )
+        const sampleDots = collapseMotion
+          ? {
+              points: collapseMotion.samples[side],
+              activePos: collapseMotion.activePos,
+              pairReveal: collapseMotion.pairReveal,
+              hideVectors: side === 0,
+              hideMultiply: true,
+              quietSpaces: true,
+            }
+          : undefined
         return (
           <div className="motion-pane" key={side}>
             <Scene
               {...idle}
               construction={construction}
+              rankMotion={collapseMotion?.rankMotion?.[side] ?? null}
+              sampleDots={sampleDots}
+              shearVisual={
+                shearMotion ? { k: shearMotion.k, proofGlow: shearMotion.proofGlow } : undefined
+              }
               side={side}
               x={x}
               b={b}
               vectors={side ? transpose(a) : a}
               basis={basis}
               complement={complement}
-              visible={[!!basis.length, !state.hideNull && !!complement.length]}
+              hideNull={state.hideNull}
+              visible={
+                special
+                  ? [
+                      collapseMotion || shearMotion ? false : !!basis.length,
+                      !state.hideNull &&
+                        !!complement.length &&
+                        (!collapseMotion || side === 0) &&
+                        !shearMotion,
+                    ]
+                  : visible
+              }
               fixedRange={fixedRange}
               cam={{ ...cams[side], ...construction?.cameras?.[side] }}
-              multiply={state.multiply}
-              projection={layers.projection}
-              projector={layers.projection}
-              dots={layers.dots}
-              mapping={layers.basis}
+              {...view}
+              subject={construction || collapseMotion || shearMotion ? undefined : view.subject}
               path={paths?.[side]}
             />
           </div>
@@ -109,7 +145,7 @@ export function RowSpanLesson({
   const collapse = mode === 'row-collapse'
   const duration = durations[mode]
   const done = time >= duration
-  const { state, scene, action, construction } = lessonAt(mode, time)
+  const { state, scene, action, construction, collapseMotion, shearMotion } = lessonAt(mode, time)
   const split = action?.split ?? 0
   function toggle() {
     interact()
@@ -174,6 +210,8 @@ export function RowSpanLesson({
           {!scene ? (
             <MotionPlots
               construction={construction}
+              collapseMotion={collapseMotion}
+              shearMotion={shearMotion}
               state={state}
               drawTrace={mode === 'orbit-image'}
               time={time}

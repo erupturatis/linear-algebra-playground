@@ -41,6 +41,39 @@ export function projection3D(cam: View, size: number, shortSide: number) {
   const flat = (v: Vec) => [dot(v, right), dot(v, down)]
   const project = (v: Vec) => scale(flat(v), gain(v))
 
+  // Return the screen-space interval of the shaft behind the visible plane.
+  // A translated arrow can cross the plane partway along its length.
+  function hiddenInterval(from: Vec, to: Vec, normal: Vec, corners: Matrix) {
+    const facing = dot(eyeDirection, normal)
+    if (Math.abs(facing) < 1e-9) return null
+    const distance = (v: Vec) => dot(v, normal) * Math.sign(facing)
+    const a = distance(from)
+    const b = distance(to)
+    if (Math.min(a, b) >= -1e-9) return null
+    let start = 0
+    let end = 1
+    if (a > 0 || b > 0) {
+      // Weight by camera depth before interpolating on the projected line.
+      const cut = (a * denominator(to)) / (a * denominator(to) - b * denominator(from))
+      if (a > 0) start = cut
+      else end = cut
+    }
+    const p = project(from)
+    const q = project(to)
+    // Clip to each inward half-plane. The grid contains the origin.
+    for (const [i, corner] of corners.entries()) {
+      const [dx, dy] = sub(corners[(i + 1) % corners.length], corner)
+      const edge = (v: Vec) => dx * (v[1] - corner[1]) - dy * (v[0] - corner[0])
+      const sign = Math.sign(edge([0, 0]))
+      const x = edge(p) * sign
+      const y = edge(q) * sign
+      if (x < 0 && y < 0) return null
+      if (x < 0) start = Math.max(start, x / (x - y))
+      if (y < 0) end = Math.min(end, x / (x - y))
+    }
+    return end > start ? [start, end] : null
+  }
+
   // A line through a tip need not be parallel to the same axis at the origin.
   function tangent(at: Vec, axis: Vec) {
     const shift = depth(at) < 0.9 ? depth(axis) : 0
@@ -139,6 +172,7 @@ export function projection3D(cam: View, size: number, shortSide: number) {
   }
   return {
     step,
+    hiddenInterval,
     project,
     gain,
     tangent,

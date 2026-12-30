@@ -65,7 +65,7 @@ async function render([name, [width, height, baseScale]]) {
   const page = await browser.newPage({
     viewport: { width, height },
     deviceScaleFactor: scale,
-    reducedMotion: 'reduce',
+    reducedMotion: liveDrag ? 'no-preference' : 'reduce',
   })
   let error
   page.on('pageerror', (e) => (error = e))
@@ -149,11 +149,13 @@ async function render([name, [width, height, baseScale]]) {
     await page.evaluate((frame) => window.playgroundRecorder.seek(frame), timeline(t))
   }
   await seek(0)
-  await page.evaluate(async () => {
+  // Live drags own a paused clock, already advanced through initial layout
+  // by columnDrag. Waiting for another animation frame would deadlock.
+  await page.evaluate(async (waitForFrame) => {
     await document.fonts.ready
-    if (window.playgroundRecorder)
+    if (waitForFrame)
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-  })
+  }, useHook)
   const size = await page.locator('#matrix-playground').boundingBox()
   if (!size || size.width !== width || size.height !== height)
     throw Error('The playground is not filling the capture viewport for ' + name)
