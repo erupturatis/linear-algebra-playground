@@ -34,7 +34,9 @@ try {
     const press = async (target) => (touch ? target.tap() : target.click())
     const click = (name) => press(page.getByRole('button', { name, exact: true }))
     const share = async () => {
+      await page.evaluate(() => (window.copied = null))
       await click('Share')
+      await page.waitForFunction(() => !!window.copied)
       return new URL(await page.evaluate(() => window.copied)).hash
     }
     async function example(name) {
@@ -154,12 +156,19 @@ try {
         y = box.y + box.height / 2
       if (touch) {
         const session = await page.context().newCDPSession(page)
-        for (const [type, touchPoints] of [
-          ['touchStart', [{ x, y }]],
-          ['touchMove', [{ x: x + dx, y: y + dy }]],
-          ['touchEnd', []],
-        ])
-          await session.send('Input.dispatchTouchEvent', { type, touchPoints })
+        // Give Chrome a drag trajectory and a stationary release. An instant
+        // swipe can consume the following Share tap while stopping a fling.
+        const send = (type, fraction) =>
+          session.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx * fraction, y: y + dy * fraction }],
+          })
+        await send('touchStart', 0)
+        await send('touchMove', 0.5)
+        await send('touchMove', 1)
+        await page.waitForTimeout(150)
+        await send('touchEnd')
+        await page.locator('.handle').first().waitFor({ state: 'detached' })
         await session.detach()
       } else {
         if (shift) await page.keyboard.down('Shift')
@@ -185,7 +194,7 @@ try {
       const original = readShare(await share())
       await moveTip(page.locator('[data-target="' + id + '"] .grab-tip'), 48, 24)
       const changed = readShare(await share())
-      assert.notDeepEqual(changed.a, original.a)
+      assert.notDeepEqual(changed.a, original.a, name + ' ' + id)
       changed.a.forEach((row, i) =>
         row.forEach((v, j) => {
           if (id.startsWith('r') ? i !== 0 : j !== 0) assert.equal(v, original.a[i][j], name + ' ' + id)
