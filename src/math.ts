@@ -336,6 +336,10 @@ export function tweenMatrix(from: Matrix, to: Matrix, t: number) {
   return from.map((row, i) => row.map((v, j) => v + (to[i][j] - v) * t))
 }
 
+// Shared conversion for entry scrubbing and the pointer path used to reproduce it.
+export const cellStepPixels = 5
+export const cellStep = (fine: boolean) => (fine ? 0.01 : 0.1)
+
 // Separate tap slop from snapping. Once a drag starts, use the whole target.
 export const snapPixels = (touch: boolean) => (touch ? 14 : 10)
 

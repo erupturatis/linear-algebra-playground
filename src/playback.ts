@@ -15,6 +15,9 @@ export type PlaygroundFrame = {
   ratio?: number
   swapped?: boolean
   controlsOpen?: boolean
+  continuous?: boolean
+  rankTiming?: import('./useRankMotion').RankTiming
+  hideNull?: boolean
   panel?: Panel | null
   cameras?: [Partial<Camera>, Partial<Camera>]
   range?: number

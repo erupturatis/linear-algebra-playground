@@ -1,12 +1,13 @@
 import { eigenvalue, snapEigen } from './eigen'
 import { generators, isTransform, type sceneView, type Subject } from './views'
-import { useRankMotion } from './useRankMotion'
+import { useRankMotion, type RankTiming } from './useRankMotion'
 import {
   extrudePlane,
   fixedSpan,
   type SpanShape,
   coveredFraction,
   projection3D,
+  radiansPerPixel,
   niceStep,
 } from './projection'
 import type { RowSpanFrame, ActionFrame } from './rowSpan'
@@ -68,6 +69,10 @@ type Props = {
   path?: Matrix
   pinching?: boolean
   animateRank?: boolean
+  solo?: boolean
+  outgoingPath?: { points: Matrix; opacity: number }
+  expandingFrom?: number
+  rankTiming?: RankTiming
   hideNull?: boolean
   lesson?: RowSpanFrame | ActionFrame
   side: number
@@ -96,6 +101,7 @@ type Props = {
   pin: (f: Focus | null) => void
   change: (index: number, v: Vec) => void
   cam: Camera
+  liftFade?: number
   setCam: (c: Camera) => void
 }
 type Drag = {
@@ -135,6 +141,10 @@ export function Scene({
   path,
   pinching,
   animateRank = false,
+  solo,
+  outgoingPath,
+  expandingFrom,
+  rankTiming,
   hideNull = false,
   lesson,
   side,
@@ -163,6 +173,7 @@ export function Scene({
   pin,
   change,
   cam,
+  liftFade = 1,
   setCam,
 }: Props) {
   const action = lesson && 'showInput' in lesson ? lesson : undefined
@@ -204,7 +215,8 @@ export function Scene({
         prev[0] === width && prev[1] === height && prev[2] === margin ? prev : [width, height, margin],
       )
     }
-    // A newly mounted plot must have usable hit targets on its first paint.
+    // Measure the surviving panel before painting a split or expansion.
+    // ResizeObserver alone reports the old drawing for one frame.
     measure(el.getBoundingClientRect())
     const ob = new ResizeObserver(([e]) => {
       // Commit subsequent changes outside the observer notification.
@@ -216,7 +228,7 @@ export function Scene({
       ob.disconnect()
       cancelAnimationFrame(pending)
     }
-  }, [])
+  }, [solo])
   // Keep the hover local. The shared highlight can also come from the other plot.
   const hoveredTarget = useRef<Element | null>(null)
   const spinning = !!autoRotate && vectors[0].length === 3
@@ -278,6 +290,34 @@ export function Scene({
   // A Matrix header can reveal and pin a generator in any perspective.
   // Editing a matrix entry reveals partner generators so alignment and collapse stay visible.
   const entryFocus = focus.row !== undefined && focus.col !== undefined
+  // Deterministic rAF helper-vector grow & guide fade (works identically live AND under virtual clock!)
+  const helperActive = !lesson && (dots || entryFocus)
+  const [helperAnim, setHelperAnim] = useState(1)
+  const prevHelper = useRef(helperActive)
+  useLayoutEffect(() => {
+    if (!animateRank) {
+      prevHelper.current = helperActive
+      setHelperAnim(1)
+      return
+    }
+    if (helperActive && !prevHelper.current) {
+      prevHelper.current = true
+      setHelperAnim(0.02)
+      const t0 = performance.now()
+      const duration = 420
+      let raf = 0
+      const step = (now: number) => {
+        const p = Math.max(0, Math.min(1, (now - t0) / duration))
+        const u = p * p * p * (p * (p * 6 - 15) + 10)
+        setHelperAnim(p >= 1 ? 1 : Math.max(0.02, u))
+        if (p < 1) raf = requestAnimationFrame(step)
+      }
+      raf = requestAnimationFrame(step)
+      return () => cancelAnimationFrame(raf)
+    }
+    prevHelper.current = helperActive
+    if (!helperActive) setHelperAnim(1)
+  }, [helperActive, animateRank])
   const exposed = (i: number) => {
     const k = localIndex(i)
     if (isColumn(i))
@@ -299,7 +339,14 @@ export function Scene({
   // Scale the 3D strokes with the plot, independently of zoom, labels and hit areas.
   // The phone and square stages are 432 and 720 CSS pixels across.
   const strokeScale = orbit ? clamp(Math.min(w, h) / 720, 0.6, 1) : 1
-  const shortSide = Math.min(w, h) * sceneScale
+  // Translate the expanded diagram from its previous centre. Interpolate
+  // its framing on the same clock, so the first split frame keeps its size.
+  const extent = Math.min(w, h)
+  const previousExtent = useRef(extent)
+  useLayoutEffect(() => {
+    if (solo && extent > 1) previousExtent.current = extent
+  }, [solo, extent])
+  const shortSide = (extent + (previousExtent.current - extent) * (1 - (expandingFrom ?? 1))) * sceneScale
   const radius = d === 1 ? w * 0.395 : shortSide * 0.395
   const displayed = [
     ...list.filter((_, i) => exposed(i)),
@@ -322,6 +369,7 @@ export function Scene({
     basis,
     complement,
     animateRank && !rankMotion && !!(spacesMode || transform),
+    rankTiming,
   )
   const motion = rankMotion ?? autoMotion
   // Follow one rectangular solid in both directions. Keep its two faces
@@ -452,8 +500,8 @@ export function Scene({
       if (orbit)
         setCam({
           ...cam,
-          angle: g.camera.angle - diff[0] * 0.009,
-          tilt: clamp(g.camera.tilt + diff[1] * 0.009, -1.56, 1.56),
+          angle: g.camera.angle - diff[0] * radiansPerPixel,
+          tilt: clamp(g.camera.tilt + diff[1] * radiansPerPixel, -1.56, 1.56),
         })
       return
     }
@@ -1404,7 +1452,7 @@ export function Scene({
         <g
           className="projection"
           key={'foot' + i}
-          opacity={weight * (hasSelection && !traced ? 0.24 : 1)}
+          opacity={weight * (hasSelection && !traced ? 0.24 : 1) * helperAnim}
         >
           {traced && coordinate(p, green, 3.2)}
           <path d={segment(point(x), projected)} stroke="#05070d" strokeWidth="4" opacity=".48" />
@@ -1441,7 +1489,7 @@ export function Scene({
       const k = b[i]
       const p = scale(axis(d, i), k)
       marks.push(
-        <g key={'measure' + i} className="measurement">
+        <g key={'measure' + i} className="measurement" opacity={helperAnim}>
           {line(b, p, green, 1.5, '3 4')}
           {coordinate(p, green, 3)}
         </g>,
@@ -1535,6 +1583,7 @@ export function Scene({
       norm(sub(inputSums[i + 1], sums[i + 1])) < 1e-10
     const hidden = hiddenParts(tail, tip)
     const tipOpacity = hidden.at(-1)?.[1] === 1 ? 0.68 + 0.32 * volume : 1
+    const growHelper = !lesson && kind === 'vector' && i >= 0 && helperActive && helperAnim < 0.999
     marks.push(
       <g
         key={key}
@@ -1545,10 +1594,11 @@ export function Scene({
         className={'arrow ' + (lesson ? '' : kind === 'sum' ? 'addition' : resultant ? 'resultant' : '')}
         style={{
           transformOrigin: a[0] + 'px ' + a[1] + 'px',
+          transform: growHelper ? `scale(${helperAnim.toFixed(4)})` : undefined,
           animationDelay: kind === 'sum' ? i * 0.38 + 's' : undefined,
           animationDuration: resultant ? x.length * 0.38 + 0.42 + 's' : undefined,
         }}
-        opacity={opacity}
+        opacity={growHelper ? opacity * Math.min(1, helperAnim * 1.4) : opacity}
       >
         {l >= 2 && (
           <>
@@ -1596,7 +1646,7 @@ export function Scene({
       // Give draggable vectors precedence where a dashed path covers them.
       const place = kind === 'sum' ? hits.unshift.bind(hits) : hits.push.bind(hits)
       place(
-        <g key={key} {...attrs} data-target={text}>
+        <g key={key} {...attrs} data-target={text} data-vector={isDrag ? tip.join(',') : undefined}>
           <path
             d={segment(add(a, scale(u, Math.min(12, l))), p)}
             stroke="transparent"
@@ -1785,6 +1835,13 @@ export function Scene({
       <svg
         ref={scene}
         className={'plot ' + (orbit ? 'orbit' : '')}
+        data-side={side}
+        data-scale={s}
+        data-size={shortSide}
+        data-camera={orbit ? JSON.stringify(cam) : undefined}
+        data-rank={basis.length}
+        data-progress={motion?.progress}
+        data-lift={liftFade}
         style={{ '--label-size': fontSize + 'px' } as React.CSSProperties}
         role="img"
         aria-label={
@@ -1839,7 +1896,14 @@ export function Scene({
           </mask>
         </defs>
         <g pointerEvents="none">
-          <g className="context" opacity={contextOpacity} mask={'url(#mask' + side + ')'}>
+          {/* During the lift the scene clock owns opacity. A CSS transition
+              would restart on every update and hold the grid invisible. */}
+          <g
+            className="context"
+            style={liftFade < 1 ? { transition: 'none' } : undefined}
+            opacity={contextOpacity * liftFade}
+            mask={'url(#mask' + side + ')'}
+          >
             {lines}
           </g>
           {rays && (
@@ -1852,11 +1916,21 @@ export function Scene({
               width={w}
               height={h}
               opacity={
+                (0.32 + 0.68 * liftFade) *
                 (joint && multiply ? 0.65 : 1) *
                 (collapse ? 0.73 : (lesson ? 0.62 : 0.9) * (1 - volume) + 0.52 * volume) *
                 (tracing ? 0.38 : 1) *
                 (1 - 0.6 * reveal)
               }
+            />
+          )}
+          {outgoingPath && (
+            <polyline
+              points={outgoingPath.points.map((v) => point(v).join(',')).join(' ')}
+              fill="none"
+              stroke={left ? white : green}
+              opacity={0.62 * outgoingPath.opacity}
+              strokeWidth="2.2"
             />
           )}
           {joint?.outputPath && !joint.sameCircle && norm(x) > 0 && (

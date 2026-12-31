@@ -3,6 +3,7 @@ import { add, cameraAxes, dot, eye, norm, scale, sub, unit, type Matrix, type Ve
 const degrees = Math.PI / 180
 export const homeView = { angle: 189 * degrees, tilt: 40 * degrees, zoom: 1 }
 export const degreesPerSecond = 3
+export const radiansPerPixel = 0.009
 export const orbitSpeed = degreesPerSecond * degrees
 const framing = 0.695
 

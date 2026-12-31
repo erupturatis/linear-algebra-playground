@@ -24,6 +24,8 @@ import {
 } from 'lucide-react'
 import 'katex/dist/katex.min.css'
 import { readShare, shareHash, type SceneState } from './share'
+import { dimensionFrame, smooth } from './dimensionMotion'
+import { useDiagramFade } from './useDiagramFade'
 import { useAutoOrbit } from './useAutoOrbit'
 import { EditHistory } from './editHistory'
 import { RowSpanLesson } from './RowSpanLesson'
@@ -90,7 +92,9 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const [fullscreen, setFullscreen] = useState(false)
   const [subject, applySubject] = useState<Subject>('matrix')
   const [lastTransform, setLastTransform] = useState<'transform' | 'circle'>('transform')
+  const [spinCircle, setSpinCircle] = useState(false)
   function setSubject(next: Subject) {
+    setSpinCircle(false)
     applySubject(next)
     if (next === 'transform' || next === 'circle') setLastTransform(next)
   }
@@ -98,6 +102,22 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const [controlsOpen, setControlsOpen] = useState(true)
   const [a, setA] = useState<Matrix>(initial),
     [x, setX] = useState<Vec>(input)
+  // The moving input can be caught at the exact displayed point, including
+  // after expanding the output panel and restoring both plots.
+  useLayoutEffect(() => {
+    if (!spinCircle || !trace || lesson) return
+    const radius = Math.hypot(...x)
+    const phase = Math.atan2(x[1], x[0])
+    const start = performance.now()
+    let frame: number
+    function step(now: number) {
+      const angle = phase + (1.35 * (now - start)) / 1000
+      setX([radius * Math.cos(angle), radius * Math.sin(angle)])
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [spinCircle, trace, lesson])
   const trimmed = useRef<{ a: Matrix; x: Vec } | undefined>(undefined)
   const [swapped, setSwapped] = useState(false)
   const [plot, setPlot] = useState<Plot>('Both')
@@ -122,6 +142,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const [stacked, setStacked] = useState(() => matchMedia(layoutQuery).matches)
   const dimensions = [a[0].length, a.length]
   const split = useRef<HTMLDivElement>(null)
+  const fadeDiagram = useDiagramFade(split, motionEnabled)
   useEffect(() => {
     const query = matchMedia(layoutQuery)
     const update = () => setStacked(query.matches)
@@ -163,6 +184,15 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const [sourceExample, setSourceExample] = useState<Example | null>(openingExample)
   const home = cameraDefault
   const [cams, setCams] = useState([startCamera, startCamera])
+  const [liftFade, setLiftFade] = useState<[number, number]>([1, 1])
+  const liftFrame = useRef(0)
+  const [dimension, setDimension] = useState<ReturnType<typeof dimensionFrame> | null>(null)
+  useEffect(() => () => cancelAnimationFrame(liftFrame.current), [])
+  const [paneReveal, setPaneReveal] = useState<{ dir: 'from-left' | 'from-right'; u: number } | null>(
+    null,
+  )
+  const revealFrame = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(revealFrame.current), [])
   const [fixedRange, setFixedRange] = useState(() => plotRange(initial, input, false))
   function fitPlots() {
     setFixedRange(plotRange(a, x, multiply, mapping, trace))
@@ -198,6 +228,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     !filming && (pinching || captured || !!editingEntry || (controlsOpen && editorOpen && overEntry))
   const orbit = useAutoOrbit(rows3D, columns3D, paused, setCams, filming || 0)
   const recorderActive = useRef(false)
+  const rankTiming = useRef<PlaygroundFrame['rankTiming']>(undefined)
   const [version, setVersion] = useState(0)
   const [replay, setReplay] = useState(0)
   const [m, n] = [a.length, a[0].length]
@@ -290,8 +321,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     }
     step(start)
   }
-  const sceneA = preview?.a ?? a
-  const sceneX = preview?.x ?? x
+  const sceneA = dimension?.a ?? preview?.a ?? a
+  const sceneX = dimension?.x ?? preview?.x ?? x
   // Remounting a plot, or a zero coefficient becoming nonzero, must join
   // the existing addition instead of starting an independent animation.
   const frozenAddition = useRef(false)
@@ -325,7 +356,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       else animation.startTime = additionStart.current
     }
   }, [mapping, replay, version, m, n, steps, plot, lesson, motionEnabled])
-  const geometry = preview ? spaces(sceneA) : { sides, rank }
+  const geometry = preview || dimension ? spaces(sceneA) : { sides, rank }
   function snapshot() {
     return {
       a,
@@ -352,6 +383,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   ) {
     if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
     finishTransition()
+    stopCameraMotion()
     resetFocus()
     setNotice('')
     previous.current = spaces(state.a).rank
@@ -383,6 +415,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   const openLink = useEffectEvent(() => {
     const animation = linkedLesson()
     if (animation) {
+      stopCameraMotion()
+      setSpinCircle(false)
       finishTransition()
       setControlsOpen(true)
       setPanel(null)
@@ -397,6 +431,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
       return
     }
     frozenAddition.current = true
+    rankTiming.current = undefined
+    recorderActive.current = false
     applySnapshot(saved)
     setControlsOpen(true)
     setPanel(null)
@@ -420,7 +456,9 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     ).playgroundRecorder
     if (!recorder) return
     recorder.seek = (frame) => {
-      recorderActive.current = true
+      // Continuous takes retain the same rank transitions as a live edit.
+      recorderActive.current = !frame.continuous
+      rankTiming.current = frame.rankTiming
       const state = frameState(frame)
       flushSync(() => {
         applySnapshot(state)
@@ -450,7 +488,18 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   }, [lesson])
+  function stopCameraMotion() {
+    cancelAnimationFrame(liftFrame.current)
+    liftFrame.current = 0
+    setDimension(null)
+    cancelAnimationFrame(revealFrame.current)
+    setLiftFade([1, 1])
+    setPaneReveal(null)
+  }
   function loadExample(next: Example) {
+    if (m !== next.a.length || n !== next.x.length || plot !== defaultPlot(next.subject, next.a))
+      fadeDiagram()
+    stopCameraMotion()
     interact()
     setNotice('')
     frozenAddition.current = false
@@ -509,22 +558,77 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
     resetFocus()
     leavePlaneView()
     setPanel(null)
+    cancelAnimationFrame(revealFrame.current)
+    if (joint !== (next === 'Joint')) fadeDiagram()
+    if (motionEnabled && next === 'Both' && (plot === 'Columns' || plot === 'Rows')) {
+      const dir = (plot === 'Columns') !== swapped ? 'from-left' : 'from-right'
+      setPaneReveal({ dir, u: 0 })
+      const t0 = performance.now()
+      const duration = 850
+      const step = (now: number) => {
+        const p = Math.max(0, Math.min(1, (now - t0) / duration))
+        const u = p * p * p * (p * (p * 6 - 15) + 10)
+        if (p >= 1) setPaneReveal(null)
+        else {
+          setPaneReveal({ dir, u })
+          revealFrame.current = requestAnimationFrame(step)
+        }
+      }
+      revealFrame.current = requestAnimationFrame(step)
+    } else {
+      setPaneReveal(null)
+    }
     setPlot(next)
   }
   function resize(rows: number, columns: number) {
+    setSpinCircle(false)
     interact()
     history.record(snapshot())
     setExample(null)
     setNotice('')
-    if (joint && rows !== columns) setPlot('Both')
+    const prevM = a.length
+    const prevN = a[0].length
+    if (joint && rows !== columns) {
+      fadeDiagram()
+      setPlot('Both')
+    }
     if (trace && columns !== 2) setSubject('transform')
     const next = resizeEntries(a, x, rows, columns, trimmed.current)
     trimmed.current = next.stored
     setA(next.a)
     setX(next.x)
-    setFixedRange(plotRange(next.a, next.x, multiply, mapping, trace))
+    const range = plotRange(next.a, next.x, multiply, mapping, trace)
+    setFixedRange(range)
     resetFocus()
-    setCams([home, home])
+    stopCameraMotion()
+    const liftedLeft = prevN < 3 && columns === 3
+    const liftedRight = prevM < 3 && rows === 3
+    const lowerLeft = prevN === 3 && columns === 2
+    const lowerRight = prevM === 3 && rows === 2
+    const default3d = { angle: 0.48, tilt: 0.34, zoom: 1.15 }
+    const target = [
+      liftedLeft ? (prevM === 3 ? cams[1] : default3d) : lowerLeft ? home : cams[0],
+      liftedRight ? (prevN === 3 ? cams[0] : default3d) : lowerRight ? home : cams[1],
+    ]
+    setCams(target)
+    if (!motionEnabled || !(liftedLeft || liftedRight || lowerLeft || lowerRight)) return
+
+    const before = { a, x, range: fixedRange, cams, trace }
+    const after = { ...next, range, cams: target, trace: trace && columns === 2 }
+    const lifting = liftedLeft || liftedRight
+    const t0 = performance.now()
+    const duration = lifting ? 1450 : 1050
+    const step = (now: number) => {
+      const ms = Math.max(0, now - t0)
+      const p = Math.min(1, ms / duration)
+      // Finish flattening the old scene before fading up the 2D grid.
+      const fade = lifting ? smooth(ms / 720)
+        : p < 1 ? 1 - smooth(p) : smooth((ms - duration) / 320)
+      setLiftFade([liftedLeft || lowerLeft ? fade : 1, liftedRight || lowerRight ? fade : 1])
+      setDimension(p < 1 ? dimensionFrame(before, after, p) : null)
+      liftFrame.current = p < 1 || fade < 1 ? requestAnimationFrame(step) : 0
+    }
+    step(t0)
   }
   // Keep the first finger's edits live, but defer the undo checkpoint until
   // release. A second finger can then take over without consuming undo/redo.
@@ -640,7 +744,7 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
   }
   const paths = trace && multiply && n === 2 ? circleTrace(sceneA, sceneX) : null
   const view = sceneView(subject, plot, sceneA, geometry.sides, paths?.[1])
-  const sceneB = preview ? product(sceneA, sceneX) : b
+  const sceneB = dimension?.b ?? (preview ? product(sceneA, sceneX) : b)
   const focused = focus.row !== undefined || focus.rows?.length || focus.col !== undefined || focus.x
   const link = { focus, setHover: hover, setEditing, pin: (f: Focus) => pin(f, true), fixed }
   return (
@@ -657,6 +761,14 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
         setDragStartRank(null)
       }}
       onPointerDownCapture={(event) => {
+        if ((event.target as Element).closest('.plot, .equation')) setSpinCircle(false)
+        // An immediately following toolbar action (e.g. Replay addition)
+        // needs stable targets, even if the second panel just slid in.
+        if (paneReveal && (event.target as Element).closest('.toolbar, .divider')) {
+          cancelAnimationFrame(revealFrame.current)
+          setPaneReveal(null)
+        }
+        if (liftFrame.current) stopCameraMotion()
         if (panel && !editorOpen && !toolbar.current?.contains(event.target as Node)) setPanel(null)
         setHint('')
         history.begin()
@@ -740,6 +852,18 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 >
                   Null spaces
                 </button>
+                {trace && (
+                  <button
+                    aria-pressed={spinCircle}
+                    disabled={!x.some(Boolean)}
+                    onClick={() => {
+                      setSpinCircle(!spinCircle)
+                      setPanel(null)
+                    }}
+                  >
+                    Animate circle
+                  </button>
+                )}
                 {panels.some((i) => dimensions[i] === 3) && (
                   <button aria-pressed={rotate} onClick={() => setRotate((v) => !v)}>
                     Auto rotate
@@ -903,7 +1027,11 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
         onPointerMoveCapture={touchMove}
         onPointerUpCapture={touchEnd}
         onPointerCancelCapture={touchEnd}
-        style={stacked ? { gridTemplateRows: tracks } : { gridTemplateColumns: tracks }}
+        style={
+          stacked
+            ? { gridTemplateRows: tracks, overflow: paneReveal ? 'hidden' : undefined }
+            : { gridTemplateColumns: tracks, overflow: paneReveal ? 'hidden' : undefined }
+        }
       >
         {hint && controlsOpen && !panel && (
           <span className="drag-hint" role="status">
@@ -931,8 +1059,24 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
           const expandLabel = solo ? 'Restore both panels' : i ? 'Expand columns' : 'Expand rows'
           const common = spacesMode && joint && !view.joint?.columnBasis
           const crossed = spacesMode && shown[1] && view.joint?.crossed
+          const inv = paneReveal ? 1 - paneReveal.u : 0
+          const direction = paneReveal?.dir === 'from-left' ? -1 : 1
+          const incoming = position === (direction === -1 ? 0 : 1)
+          const axis = stacked ? 'Y' : 'X'
+          const firstShare = canResize ? ratio : 50
+          const share = position === 0 ? firstShare : 100 - firstShare
+          const shift = direction * inv * (incoming ? 103 : (100 - share) * 50 / share)
+          const paneStyle =
+            paneReveal && panels.length === 2
+              ? { transform: `translate${axis}(${shift.toFixed(2)}%)` }
+              : undefined
           return (
-            <div className="pane" key={i} onPointerDownCapture={(e) => touchStart(e, i)}>
+            <div
+              className="pane"
+              key={i}
+              style={paneStyle}
+              onPointerDownCapture={(e) => touchStart(e, i)}
+            >
               {panels.length === 2 && position === 0 && !canResize && (
                 <div className="divider fixed" aria-hidden="true" />
               )}
@@ -970,24 +1114,28 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                 />
               )}
               <Scene
-                key={[m, n, version, joint].join('/')}
+                key={[sceneA.length, sceneX.length, version, joint].join('/')}
                 {...{
                   side: i,
                   pinching,
                   path: paths?.[i],
                   autoRotate: filming && ambient !== 3 ? undefined : orbit,
                   interact,
-                  fixedRange: preview?.range ?? fixedRange,
+                  fixedRange: dimension?.range ?? preview?.range ?? fixedRange,
+                  outgoingPath: dimension?.path?.[i],
+                  expandingFrom: paneReveal && !incoming ? paneReveal.u : undefined,
                   presenting: !controlsOpen,
                   pinned: fixed,
-                  transitioning: !!preview,
+                  transitioning: !!preview || !!dimension,
                   fitPlots,
                   ...view,
                   replay,
-                  vectors: i ? (preview ? transpose(sceneA) : cols) : sceneA,
+                  vectors: i ? (dimension?.cols ?? (preview ? transpose(sceneA) : cols)) : sceneA,
                   basis,
                   complement,
                   hideNull,
+                  solo,
+                  rankTiming: rankTiming.current,
                   animateRank: motionEnabled && !recorderActive.current,
                   visible: shown,
                   x: sceneX,
@@ -997,7 +1145,8 @@ export default function MatrixPlayground({ backHref, credit }: { backHref?: stri
                   leaveTarget,
                   pin,
                   change: (k, v) => (joint && k >= m ? edit(1, k - m, v) : edit(i, k, v)),
-                  cam: cams[i],
+                  cam: dimension?.cams[i] ?? cams[i],
+                  liftFade: liftFade[i],
                   setCam: (c) => setCams((prev) => prev.map((v, j) => (i === j ? c : v))),
                 }}
               />

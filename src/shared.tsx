@@ -2,7 +2,7 @@ import { homeView } from './projection'
 import { memo, useState, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import katex from 'katex'
-import { parseEntry, fractionLabel, range } from './math'
+import { parseEntry, fractionLabel, range, cellStepPixels, cellStep } from './math'
 export type Focus = {
   row?: number
   col?: number
@@ -126,7 +126,8 @@ export function Field({
         if (!g) return
         const dx = e.clientX - g.x
         if (Math.abs(dx) > 3) g.moved = true
-        if (g.moved) onChange(Number((g.v + Math.round(dx / 5) * (e.shiftKey ? 0.01 : 0.1)).toFixed(12)))
+        if (g.moved)
+          onChange(Number((g.v + Math.round(dx / cellStepPixels) * cellStep(e.shiftKey)).toFixed(12)))
       }}
       onPointerCancel={() => (drag.current = null)}
       onPointerUp={(e) => {

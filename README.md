@@ -45,9 +45,13 @@ Every mathematical change shown in a recording must be reproducible in the edito
 
 The playground opens on **Dependent vectors** in Separate. Move r₃ with its X handle to turn both planes into boxes. A rank change appears briefly on release. Where arrows overlap, the nearest visible tip takes priority over a shaft. Drag individual labels to separate coincident vectors.
 
+When adding or removing a row or column, the editor commits the new values immediately. The plots [animate the changing coordinate, zoom and camera angle](src/dimensionMotion.ts) together. The reverse motion turns a 3D plot face on before the 2D grid returns. A third input ends Circle mode and fades both traces. Restoring Separate keeps the first frame at the expanded plot’s scale. Switching between Separate and Overlay briefly fades the previous diagrams while the new panels stay interactive. Reduced motion skips these transitions.
+
 **Examples** opens an editable matrix with a suggested perspective and diagram. The hint fades in and out over five seconds and clears as soon as you interact. The two groups list each example by name and input → output dimensions. Keep [preset names](src/presets.ts) stable for shared links and recordings, even when the menu labels or selection change.
 
 **View** lets you choose the mathematical perspective independently of the diagram. Switching perspective keeps the matrix, input, camera angles, zoom and layout, including an expanded panel. The visible range can grow to fit newly drawn geometry. **Separate** gives input and output their own axes. **Overlay** shares one set of axes. Changing to a rectangular matrix puts an overlaid view back in Separate because the dimensions differ.
+
+In Circle, **More controls → Animate circle** moves x around its current radius. Grab x to take over. Restoring both panels keeps x moving. Adding a third coordinate turns the corresponding camera into 3D over 1.45 seconds. Reduced motion skips the automatic camera transition.
 
 Use the corner arrow on either diagram to expand it or restore both. On desktop, hover over a diagram or use Tab to reveal the arrow. On touchscreens it stays visible. Pinch to zoom the diagram where the first finger lands. A pinch cancels any movement of a vector from that same gesture and leaves undo history intact.
 
@@ -92,6 +96,7 @@ Run these from the playground. The [playground workflow](.github/workflows/test.
 node tests/orbit-browser.mjs
 node tests/linked-plots-browser.mjs
 node tests/handles-browser.mjs
+node tests/studio-browser.mjs
 ```
 
 For the embedded checks, install both projects and start [the website](https://github.com/erupturatis/eugenbarbulescu.com#run-it-on-your-computer) on port 4397. Use Astro dev because the plane check needs the development recorder hook. The [website workflow](https://github.com/erupturatis/eugenbarbulescu.com/blob/main/.github/workflows/website.yml) runs these against its selected revision. The website runs both sets of checks before publishing.
@@ -193,6 +198,14 @@ For faster previews, save selected PNGs or try a different preset with controls.
 npm run film -- --take basis --quality hd --still 0,1.4,2.9,4,7,10 --output media/renders/check
 npm run film -- --format phone --example "Project onto a plane"
 ```
+
+### Timeline Studio
+
+The launch recorder uses the [same interactive editor](src/main.tsx) as the site. [Scene cuts](recording/studio-input.mjs) open ordinary share links. Interactive shots use buttons, pointer input, axis handles and keyboard shortcuts. For an autonomous shot, the development recorder can interpolate matrix keyframes and camera angles with the existing seek hook. Continuous frames keep the editor’s rank transitions enabled. A keyframed shot can set `rankTiming` with `volumeMs` and `otherMs` to pace those transitions. Opening a share link restores the interactive defaults. The browser's clipboard is isolated. The optional [film overlay](recording/studio-overlay.mjs) adds captions, a cursor and fades without resizing the plots.
+
+The [planner](recording/studio-plan.mjs) takes a Timeline Studio document and a gesture sheet keyed by clip ID. A clip's own `performance` takes precedence. Each action has the form `[startSeconds, operation, durationSeconds, ...arguments]`. The planner scales local gesture times to the clip duration. A gap lets the app keep running. Overlapping gestures and missing instructions fail before capture. Descriptions are editorial notes.
+
+[The clock](recording/studio-clock.mjs) advances to absolute timestamps at 60 Hz. Both encodes run every pointer event. The [encoder](recording/studio-render.mjs) captures every second tick at 30 fps or every tick at 60 fps. Screenshot and encoding time never count as simulated time. Run [the browser check](tests/studio-browser.mjs) against the built demo to compare an ordinary editor session with the recorded camera, check the grid fade and the first frame after restoring both panels, test release and compare the two resolutions.
 
 ### Script a take
 

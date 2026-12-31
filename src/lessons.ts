@@ -64,6 +64,7 @@ export function frameState(frame: PlaygroundFrame): SceneState {
   const multiply = mode !== 'matrix'
   return {
     trace: frame.trace,
+    ...(frame.hideNull ? { hideNull: true } : {}),
     a: frame.a ?? preset.a,
     x: frame.x ?? preset.x,
     example: frame.a ? null : preset,

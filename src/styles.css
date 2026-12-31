@@ -313,6 +313,7 @@
   }
 
   .split {
+    position: relative;
     display: grid;
     grid-template-rows: minmax(0, 1fr);
     height: 100%;
@@ -375,6 +376,7 @@
   .plot:active [data-target] {
     cursor: grabbing !important;
   }
+  .retiring-plot text,
   .plot text {
     dominant-baseline: central;
     text-anchor: middle;
@@ -536,6 +538,13 @@
   100% {
     opacity: 1;
   }
+}
+#matrix-playground .plot .arrow,
+#matrix-playground .plot .vector-text,
+#matrix-playground .plot .circle-trace,
+#matrix-playground .plot .projection,
+#matrix-playground .plot .measurement {
+  transition: opacity 260ms ease;
 }
 
 @container (max-width:510px) {

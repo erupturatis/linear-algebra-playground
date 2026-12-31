@@ -24,7 +24,7 @@ jobs:
           trap 'kill "$server"' EXIT
           curl --fail --retry 5 --retry-connrefused --silent --show-error http://127.0.0.1:5173/ -o /dev/null
           status=0
-          for suite in orbit linked-plots handles; do
+          for suite in orbit linked-plots handles studio; do
             node "tests/$suite-browser.mjs" || { echo "::error::$suite browser check failed"; status=1; }
           done
           exit "$status"
